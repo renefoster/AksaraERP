@@ -24,9 +24,10 @@ type NewTenant struct {
 	Password              string // generated when empty
 }
 
-// Provision creates a tenant with its first company, the built-in roles and an owner.
+// Provision creates a tenant with its first company, the built-in roles, an owner and
+// the standard plugins of the catalogue.
 // The password is empty when the owner already has an account, which keeps its own.
-func Provision(ctx context.Context, owner *pgxpool.Pool, in NewTenant) (tenantID, password string, err error) {
+func Provision(ctx context.Context, owner *pgxpool.Pool, catalogue []Plugin, in NewTenant) (tenantID, password string, err error) {
 	email, name := normalizeEmail(in.OwnerEmail), strings.TrimSpace(in.OwnerName)
 	f := api.Fields{}
 	checkEmail(f, email)
@@ -65,6 +66,12 @@ func Provision(ctx context.Context, owner *pgxpool.Pool, in NewTenant) (tenantID
 		b.Queue(`INSERT INTO members (tenant_id, account_id) VALUES ($1, $2)`, tenantID, accountID)
 		b.Queue(`INSERT INTO member_roles (tenant_id, member_id, role_id)
 			SELECT $1, m.id, r.id FROM members m, roles r WHERE r.kind = 'owner'`, tenantID)
+		for _, p := range catalogue {
+			if p.Standard {
+				b.Queue(`INSERT INTO tenant_plugins (tenant_id, plugin) VALUES ($1, $2)`, tenantID, p.Key)
+				b.Queue(`INSERT INTO company_plugins (tenant_id, company_id, plugin) SELECT $1, id, $2 FROM companies`, tenantID, p.Key)
+			}
+		}
 		return tx.SendBatch(ctx, b).Close()
 	})
 	if api.IsDBCode(err, "23505") {

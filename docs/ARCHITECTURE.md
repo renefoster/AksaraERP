@@ -1,6 +1,6 @@
 # AksaraERP: architecture
 
-Status: 2026-12-18. API only, no UI. Build steps 1, 2 and 2.5 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
+Status: 2026-12-18. API only, no UI. Build steps 1, 2, 2.5 and 3 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
 
 ## Goal (Rene, 2026-12-18)
 
@@ -47,16 +47,16 @@ MyWebsite gives each company one website. Store and Booking are separate modules
 
 ## Modules (plugins)
 
-- Catalogue: in code (`internal/server`), with key, name and required plugins
+- Catalogue: in code (`internal/server`), with key, name, required plugins, and whether it is part of the standard product
 - `tenant_plugins`: what the tenant has bought
 - `company_plugins`: what each company has switched on
 
 Rules:
 
-- Our own code in the same repo, one folder per plugin with its own routes and tests. No uploaded third-party code.
+- Our own code in the same repo, one folder per plugin in `internal/plugins` with its own routes and tests. No uploaded third-party code.
 - Migrations of all plugins are one sequence and create the tables for everyone. Installing is only a data change, so it is instant and needs no deployment.
 - Everything a plugin registers is bound to it automatically: routes, listeners and public pages stop when the plugin is off. Switching it off keeps the data.
-- The core never imports a plugin. A plugin uses the core's services and events.
+- The core never imports a plugin; a test checks this. A plugin uses the core's services and events.
 - A plugin cannot be switched off while another enabled plugin requires it.
 - Extra fields per tenant: a validated `custom_fields` JSONB column, with definitions per tenant.
 

@@ -5,7 +5,7 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
 ## Conventions
 
 - **Lists** return `{"data": [...], "total": n}` and accept `limit` (50 by default, at most 200), `offset` and, where noted, `q` (text search) and filters. `/permissions`, `/plugins` and a user's roles return only `data`.
-- **PATCH** changes only the fields you send. Unknown fields are refused. Send the record's `updated_at` in the `If-Match` header; if someone changed the record meanwhile you get 409 `changed` and must load it again. Only `PATCH /me` does not need it.
+- **PATCH** changes only the fields you send. Unknown fields are refused. Send the record's `updated_at` in the `If-Match` header; if someone changed the record meanwhile you get 409 `changed` and must load it again. Only `PATCH /me` and the accounting settings do not need it.
 - **Idempotency-Key** header: accepted on every write inside a tenant, required where noted. Use a new random value per action and the same one when sending it again: the first answer comes back and nothing happens twice. Keys belong to one member and last seven days.
 - **DELETE** works only for records nothing refers to; otherwise switch them off with `active: false`.
 - **Errors** look like `{"error": {"code", "message", "fields"}}`.
@@ -79,6 +79,29 @@ Filters: `q`, `active`.
 - `GET /companies/{company}/plugins`: `plugin.read`
 - `PUT /companies/{company}/plugins/{plugin}`: switch on, `plugin.manage`
 - `DELETE /companies/{company}/plugins/{plugin}`: switch off, keeps the data, `plugin.manage`
+
+## Accounting
+
+All under `/companies/{company}/accounting`, needs the plugin `accounting`, which new tenants have switched on in their first company. Rules: [ACCOUNTING.md](ACCOUNTING.md). Amounts are strings such as `"1500.5"`; numbers are accepted too. Dates are `YYYY-MM-DD`.
+
+- `/accounts`: the five standard operations with `ledger_account.*`. Fields `code`, `name`, `category`, `heading`, `parent_id`, `cash_flow`, `active`. Filters: `q`, `category`, `role`, `active`, `heading`, `parent_id`. `category` and `heading` cannot change.
+- `PUT /roles/{role}` with `account_id`: `ledger_account.update`
+- `/cost-centers`: the five standard operations with `cost_center.*`. Fields `code`, `name`, `active`.
+- `/journal-drafts`: the five standard operations with `journal_draft.*`. Fields `date`, `description`, `lines`.
+- `POST /journal-drafts/{id}/post`: `journal.post`, needs an Idempotency-Key. Returns the journal; the draft is gone.
+- `GET /journals`, `GET /journals/{id}`: `journal.read`. Filters: `q`, `from`, `to`, `source`, `source_id`. Only a single journal has `lines`.
+- `POST /journals` with `date`, `description`, `lines`: `journal.post`, needs an Idempotency-Key
+  - A line has `account_id` or `role`, `debit` or `credit`, and optionally `memo`, `branch_id`, `cost_center_id`, `currency` with `foreign_amount`.
+- `POST /journals/{id}/reverse` with `date`, `description`: `journal.reverse`, needs an Idempotency-Key
+- `GET /settings`: `accounting_settings.read`. `PATCH /settings` with `fiscal_start_month`: `accounting_settings.update`, no `If-Match` needed.
+- `POST /close` with `until`: `accounting_period.close`
+- `POST /reopen` with an earlier `until`, or null to open everything: `accounting_period.reopen`
+- Reports, all `accounting_report.read`:
+  - `GET /reports/trial-balance`, `/reports/cash-flow`, `/reports/equity-changes` with `from`, `to`
+  - `GET /reports/general-ledger` with `account_id`, `from`, `to`, `limit`, `offset`
+  - `GET /reports/profit-loss` with `from`, `to`, and optionally `branch_id`, `cost_center_id`
+  - `GET /reports/balance-sheet` with `date`
+- Conflicts (409): `period_closed`, `other_source`, `already_reversed`, `is_reversal`, `wrong_category`, `has_role`, `account_unusable`
 
 ## Audit log
 

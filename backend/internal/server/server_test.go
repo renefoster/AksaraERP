@@ -131,7 +131,7 @@ func newTenantFor(t *testing.T, email string) tenant {
 	t.Helper()
 	count++
 	slug := fmt.Sprintf("tenant-%d", count)
-	id, _, err := platform.Provision(t.Context(), owner, platform.NewTenant{
+	id, _, err := platform.Provision(t.Context(), owner, fakePlugins, platform.NewTenant{
 		Slug: slug, Name: "Tenant", OwnerEmail: " " + strings.ToUpper(email), OwnerName: "Owner", Password: password})
 	if err != nil {
 		t.Fatal(err)

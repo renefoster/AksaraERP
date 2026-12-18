@@ -67,6 +67,10 @@ func toError(err error) *Error {
 		errors.As(Conflict("duplicate", "a record with the same unique value already exists"), &e)
 	case IsDBCode(err, "23503"):
 		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid_reference", Message: "a referenced record does not exist"}
+	case IsDBCode(err, "P0001"): // RAISE EXCEPTION in our own triggers, written for the client
+		var pgErr *pgconn.PgError
+		errors.As(err, &pgErr)
+		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: pgErr.Message}
 	case IsDBCode(err, "23514"), IsDBCode(err, "22P02"), IsDBCode(err, "22021"), IsDBCode(err, "22P05"):
 		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: "a value is not allowed"}
 	}

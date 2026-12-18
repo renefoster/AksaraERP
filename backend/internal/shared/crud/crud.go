@@ -34,6 +34,7 @@ type Store[T any, In any, P Input[In]] struct {
 	Filters       []string                // columns matched by ?column=value
 	Defaults      In                      // starting point for a new record
 	OnUpdate      func(old, new In) error // rules that compare old and new
+	OnDelete      func(old T) error       // rules that protect a record
 }
 
 // List is a page of records.
@@ -200,6 +201,11 @@ func (s *Store[T, In, P]) Delete(c *api.Ctx, id string) error {
 	if err != nil {
 		return err
 	}
+	if s.OnDelete != nil {
+		if err := s.OnDelete(*before); err != nil {
+			return err
+		}
+	}
 	if _, err := c.Tx.Exec(c, "DELETE FROM "+s.Table+" WHERE id = $1", id); err != nil {
 		if api.IsDBCode(err, "23503") {
 			return api.Conflict("in_use", "this record is in use and cannot be deleted")
@@ -244,7 +250,7 @@ func selectList[T any]() string {
 	var cols []string
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
 		col := f.Tag.Get("db")
-		if col == "" {
+		if col == "" || col == "-" {
 			continue
 		}
 		if f.Type == reflect.TypeFor[string]() || f.Type == reflect.TypeFor[*string]() {
