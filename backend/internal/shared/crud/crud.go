@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"erp/internal/shared/api"
+	"erp/internal/shared/secret"
 )
 
 // Input is what a client may write. Validate may also normalize values.
@@ -52,6 +53,12 @@ type Cond struct {
 
 // Register adds the five standard routes with permissions <entity>.read, .create, .update and .delete.
 func (s *Store[T, In, P]) Register(r *api.Router, path string, base api.Route) {
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+		private := f.Type == reflect.TypeFor[secret.Text]() || f.Type == reflect.TypeFor[*secret.Text]()
+		if private && !api.Sensitive(s.Entity) {
+			panic(s.Entity + ": has encrypted columns, so its name must start with \"sensitive.\"; the audit log would show them")
+		}
+	}
 	if base.Scope == api.Company {
 		s.CompanyScoped = true
 	}

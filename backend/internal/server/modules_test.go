@@ -19,6 +19,7 @@ import (
 	"erp/internal/server"
 	"erp/internal/shared/api"
 	"erp/internal/shared/crud"
+	"erp/internal/shared/secret"
 )
 
 // Two fake plugins prove the contract. "base" sells, "extra" needs "base" and listens to
@@ -28,7 +29,7 @@ const fakeTables = `
 	CREATE TABLE fake_sales (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, company_id uuid NOT NULL, amount int NOT NULL);
 	CREATE TABLE fake_entries (LIKE fake_sales INCLUDING ALL);
 	CREATE TABLE fake_notices (LIKE fake_sales INCLUDING ALL);
-	CREATE TABLE fake_salaries (LIKE fake_sales INCLUDING ALL, updated_at timestamptz NOT NULL DEFAULT now());
+	CREATE TABLE fake_salaries (LIKE fake_sales INCLUDING ALL, account_number bytea, note bytea, updated_at timestamptz NOT NULL DEFAULT now());
 	CREATE TABLE fake_pages (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, company_id uuid NOT NULL, title text NOT NULL, published boolean NOT NULL);
 	SELECT isolate_company(t::regclass) FROM unnest(ARRAY['fake_sales', 'fake_entries', 'fake_notices', 'fake_salaries', 'fake_pages']) t;
 	CREATE POLICY published ON fake_pages FOR SELECT USING (published
@@ -50,7 +51,9 @@ type salary struct {
 }
 
 type salaryInput struct {
-	Amount int `json:"amount" db:"amount"`
+	Amount        int          `json:"amount" db:"amount"`
+	AccountNumber secret.Text  `json:"account_number" db:"account_number"`
+	Note          *secret.Text `json:"note" db:"note"`
 }
 
 func (*salaryInput) Validate() error { return nil }
@@ -293,6 +296,8 @@ func TestSensitiveDataStaysPrivate(t *testing.T) {
 	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
 	tn.enable(other, "base", "extra")
 	path := "/v1/companies/" + tn.company + "/salaries"
+	tn.wantError(403, "mfa_required", "GET", path, nil)
+	tn.enableMFA()
 	id := tn.call(201, "POST", path, obj{"amount": 98765431})["id"].(string)
 	tn.call(200, "PATCH", path+"/"+id, obj{"amount": 98765432})
 	tn.wantError(404, "not_found", "GET", "/v1/companies/"+other+"/salaries/"+id, nil)
@@ -312,6 +317,8 @@ func TestSensitiveDataStaysPrivate(t *testing.T) {
 	payroll := tn.role("Payroll", "sensitive.salary.read")
 	admin.wantError(403, "forbidden", "PUT", "/v1/members/"+adminID+"/roles", assign(payroll, ""))
 	clerk, _ := tn.user("clerk", payroll, tn.company)
+	clerk.wantError(403, "mfa_required", "GET", path, nil)
+	clerk.enableMFA()
 	clerk.call(200, "GET", path, nil)
 	clerk.wantError(403, "forbidden", "GET", "/v1/companies/"+other+"/salaries", nil)
 }

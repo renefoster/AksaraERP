@@ -65,6 +65,7 @@ type Ctx struct {
 	router    *registry
 	depth     int // events published by listeners of events
 	after     []func(context.Context)
+	refused   error // set by KeepChanges
 }
 
 // Identity resolves who is calling; the platform module implements it.
@@ -185,18 +186,34 @@ func (r *Router) run(route Route, req *http.Request) (out any, err error) {
 			if err := c.authorize(route); err != nil {
 				return err
 			}
+			if Sensitive(route.Permission) && !c.User.MFA {
+				return &Error{Status: http.StatusForbidden, Code: "mfa_required", Message: "private data needs two-factor login; switch it on in your account"}
+			}
 			if req.Method != http.MethodGet {
 				out, err = c.once(route)
 				return err
 			}
 		}
 		out, err = route.Do(c)
+		if err != nil && err == c.refused {
+			return nil
+		}
 		return err
 	})
+	if err == nil && c.refused != nil {
+		return nil, c.refused
+	}
 	if err == nil {
 		c.committed()
 	}
 	return out, err
+}
+
+// KeepChanges makes the request fail with err but still saves what it changed, to count
+// failed attempts. Only for routes with scope Account: return its result directly.
+func (c *Ctx) KeepChanges(err error) error {
+	c.refused = err
+	return err
 }
 
 func (c *Ctx) committed() {

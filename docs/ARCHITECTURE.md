@@ -1,6 +1,6 @@
 # AksaraERP: architecture
 
-Status: 2026-12-18. API only, no UI. Build steps 1, 2, 2.5 and 3 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
+Status: 2026-12-18. API only, no UI. Build steps 1, 2, 2.5, 3 and 4A are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
 
 ## Goal (Rene, 2026-12-18)
 
@@ -77,8 +77,10 @@ Modules work together through `api.Event` (`internal/shared/api/events.go`):
 - Their entity name starts with `sensitive.` (for example `sensitive.salary`). Then only Owner has the permissions by itself; Administrator and Viewer do not, and nobody can hand them out without holding them. The audit log records which fields changed, not the values.
 - Ledger tables and tables with personal data call `isolate_company` in their migration, other tables `isolate_tenant`. With `isolate_company` the database shows no rows until the request has been allowed into that company.
 - Payroll posts totals per account, not per person.
-- Saved answers for an `Idempotency-Key` hold the response as sent, for seven days.
-- Before real employee data: encrypt the private columns, and add two-factor login.
+- Routes with a `sensitive.` permission need a session with two-factor login (TOTP). Never return private data from a route with an ordinary permission.
+- Private columns are `bytea` and use `secret.Text` (`internal/shared/secret`): AES-256-GCM with the key in `DATA_KEY`. They cannot be searched, filtered, sorted or unique, and the entity must be `sensitive.`.
+- Saved answers for an `Idempotency-Key` are encrypted too, and kept for seven days.
+- `DATA_KEY` is never stored in the database or its backups. Without it the encrypted data is lost, so keep a copy elsewhere. Replacing the key needs a re-encryption command that does not exist yet; each value already records its key version.
 
 ## Public websites
 
@@ -111,6 +113,10 @@ CREATE POLICY published ON pages FOR SELECT USING (published
    - 2.5. Module foundation: events, worker, idempotency, versions, private data, public sites
 3. Journal engine and basic Accounting: accounts, journals, GL, periods, Indonesian chart of accounts
 4. Employee basics and Employee Management
+   - 4A. Data protection: encrypted columns, two-factor login
+   - 4B. Employee data, contracts, own and team access
+   - 4C. Leave and approvals
+   - 4D. Attendance and overtime
 5. Asset Management (small, proves that a module can post journals)
 6. Items, warehouses, stock ledger, moving average
 7. Buying and Selling, through to invoice and payment

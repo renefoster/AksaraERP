@@ -19,6 +19,7 @@ import (
 	"erp/internal/platform"
 	"erp/internal/server"
 	"erp/internal/shared/mail"
+	"erp/internal/shared/secret"
 )
 
 const usage = `usage: erp <command>
@@ -28,7 +29,8 @@ const usage = `usage: erp <command>
   suspend-tenant   -slug s
   resume-tenant    -slug s
   grant-plugin     -slug s -plugin key
-  revoke-plugin    -slug s -plugin key`
+  revoke-plugin    -slug s -plugin key
+  reset-mfa        -email e   (lost phone: two-factor login off, all sessions ended)`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -47,13 +49,14 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	var in platform.NewTenant
-	var plugin string
+	var plugin, email string
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.StringVar(&in.Slug, "slug", "", "short name of the tenant, e.g. acme")
 	flags.StringVar(&in.Name, "name", "", "tenant name")
 	flags.StringVar(&in.OwnerEmail, "owner-email", "", "email of the first owner")
 	flags.StringVar(&in.OwnerName, "owner-name", "", "name of the first owner")
 	flags.StringVar(&plugin, "plugin", "", "plugin key")
+	flags.StringVar(&email, "email", "", "email of an account")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -84,6 +87,8 @@ func run(ctx context.Context, args []string) error {
 		return platform.GrantPlugin(ctx, pool, server.Plugins, in.Slug, plugin)
 	case "revoke-plugin":
 		return platform.RevokePlugin(ctx, pool, server.Plugins, in.Slug, plugin)
+	case "reset-mfa":
+		return platform.ResetMFA(ctx, pool, email)
 	}
 	return errors.New(usage)
 }
@@ -97,6 +102,9 @@ func connect(ctx context.Context, env string) (*pgxpool.Pool, error) {
 }
 
 func serve(ctx context.Context) error {
+	if err := secret.SetKey(os.Getenv("DATA_KEY")); err != nil {
+		return fmt.Errorf("DATA_KEY: %w", err)
+	}
 	pool, err := connect(ctx, "DATABASE_URL")
 	if err != nil {
 		return err

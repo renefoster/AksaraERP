@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,13 +9,16 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+
+	"erp/internal/shared/secret"
 )
 
 const maxBody = 1 << 20
 
 // once runs the route, or returns the saved answer when the same member already sent
 // this request with the same Idempotency-Key. The key is saved in the same transaction
-// as the work, so a failed request leaves no key and can be sent again.
+// as the work, so a failed request leaves no key and can be sent again. Answers can hold
+// private data, so they are encrypted and the request is only kept as a fingerprint.
 func (c *Ctx) once(route Route) (any, error) {
 	key := c.Request.Header.Get("Idempotency-Key")
 	if key == "" {
@@ -33,10 +35,11 @@ func (c *Ctx) once(route Route) (any, error) {
 		return nil, BadRequest("cannot read the body: " + err.Error())
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	h := sha256.New()
-	fmt.Fprintf(h, "%s %s\n", c.Request.Method, c.Request.URL.RequestURI())
-	h.Write(body)
-	hash := h.Sum(nil)
+	hash, err := secret.Fingerprint(fmt.Appendf(nil, "%s %s\n%s", c.Request.Method, c.Request.URL.RequestURI(), body))
+	if err != nil {
+		return nil, err
+	}
+	place := "idempotency_keys:" + c.User.TenantID + ":" + c.User.MemberID + ":" + key
 
 	// Waits while another request with this key is still running.
 	tag, err := c.Tx.Exec(c, `
@@ -47,9 +50,8 @@ func (c *Ctx) once(route Route) (any, error) {
 	}
 	const where = ` WHERE tenant_id = $1 AND member_id = $2 AND key = $3`
 	if tag.RowsAffected() == 0 {
-		var savedHash []byte
-		var saved *string
-		err := c.Tx.QueryRow(c, `SELECT request_hash, response::text FROM idempotency_keys`+where,
+		var savedHash, saved []byte
+		err := c.Tx.QueryRow(c, `SELECT request_hash, response FROM idempotency_keys`+where,
 			c.User.TenantID, c.User.MemberID, key).Scan(&savedHash, &saved)
 		if errors.Is(err, pgx.ErrNoRows) { // cleaned up in between
 			return nil, Conflict("key_expired", "this Idempotency-Key has expired")
@@ -63,16 +65,24 @@ func (c *Ctx) once(route Route) (any, error) {
 		if saved == nil {
 			return nil, nil
 		}
-		return json.RawMessage(*saved), nil
+		answer, err := secret.Open(saved, place)
+		return json.RawMessage(answer), err
 	}
 	out, err := route.Do(c)
 	if err != nil {
 		return nil, err
 	}
-	answer, err := jsonOrNil(out)
+	if out == nil {
+		return nil, nil
+	}
+	answer, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
 	}
-	_, err = c.Tx.Exec(c, `UPDATE idempotency_keys SET response = $4::json`+where, c.User.TenantID, c.User.MemberID, key, answer)
+	sealed, err := secret.Seal(answer, place)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.Tx.Exec(c, `UPDATE idempotency_keys SET response = $4`+where, c.User.TenantID, c.User.MemberID, key, sealed)
 	return out, err
 }

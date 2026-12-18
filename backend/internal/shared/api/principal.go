@@ -18,7 +18,9 @@ const (
 
 // Sensitive reports whether an entity or permission holds private data such as salaries.
 // Its name starts with "sensitive.". Only owners have these permissions by themselves,
-// everyone else needs a custom role, and the audit log keeps no values.
+// everyone else needs a custom role, the session needs two-factor login, and the audit log
+// keeps no values. The router checks the session by the route's permission, so never return
+// private data from a route with an ordinary one.
 func Sensitive(name string) bool { return strings.HasPrefix(name, "sensitive.") }
 
 // Grant is one role held by a member. A nil CompanyID covers the whole tenant.
@@ -57,6 +59,7 @@ type Principal struct {
 	Actor     Actor
 	AccountID string
 	SessionID string
+	MFA       bool // logged in with a second factor
 	TenantID  string
 	MemberID  string
 	Grants    []Grant

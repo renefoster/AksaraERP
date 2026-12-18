@@ -13,6 +13,7 @@ Needs Go 1.27+, Podman and podman-compose.
 podman-compose up -d            # PostgreSQL on 127.0.0.1:5435
 cd backend
 cp .env.example .env
+sed -i "s|^DATA_KEY=.*|DATA_KEY=$(openssl rand -base64 32)|" .env
 set -a; . ./.env; set +a
 go run ./cmd/erp migrate
 go test ./...                   # wipes and rebuilds the erp_test database
