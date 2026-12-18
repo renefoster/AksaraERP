@@ -1,4 +1,4 @@
-# ERP Modular: architecture
+# AksaraERP: architecture
 
 Status: 2026-12-18. API only, no UI. Build steps 1 and 2 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
 

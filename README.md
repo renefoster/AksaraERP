@@ -1,4 +1,4 @@
-# ERP Modular
+# AksaraERP
 
 Multi-tenant ERP: Go backend, PostgreSQL. API only. [Design](docs/ARCHITECTURE.md), [API](docs/API.md), [tech stack](docs/TECH-STACK.md).
 

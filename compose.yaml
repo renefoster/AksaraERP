@@ -1,5 +1,5 @@
 # Local development only; the passwords are not secrets and the port is bound to 127.0.0.1.
-name: erp-modular
+name: aksaraerp
 services:
   db:
     image: docker.io/library/postgres:16
