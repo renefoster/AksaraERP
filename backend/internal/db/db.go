@@ -22,6 +22,9 @@ const (
 	Tenant     Context = "app.tenant_id"   // one tenant's data
 	Account    Context = "app.account_id"  // one person's own account and memberships
 	Email      Context = "app.email"       // the account with this email, for login and invitations
+	Domain     Context = "app.domain"      // the website on this domain
+	Site       Context = "app.site"        // what one tenant's website has published, see ARCHITECTURE.md
+	Worker     Context = "app.worker"      // "on": the event queue and old idempotency keys of all tenants
 	tenantSlug Context = "app.tenant_slug" // the tenant with this slug
 )
 
@@ -30,7 +33,15 @@ const (
 func Enter(ctx context.Context, tx pgx.Tx, to Context, value string) error {
 	_, err := tx.Exec(ctx, `
 		SELECT set_config(c, CASE WHEN c = $1 THEN $2 ELSE '' END, true)
-		FROM unnest(ARRAY['app.tenant_id', 'app.account_id', 'app.email', 'app.tenant_slug']) c`, string(to), value)
+		FROM unnest(ARRAY['app.tenant_id', 'app.account_id', 'app.email', 'app.tenant_slug',
+		                  'app.domain', 'app.site', 'app.worker', 'app.company_id']) c`, string(to), value)
+	return err
+}
+
+// EnterCompany narrows the current context to one company, which opens the tables that
+// use isolate_company. Call it after the check that the caller may enter. Enter clears it.
+func EnterCompany(ctx context.Context, tx pgx.Tx, companyID string) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('app.company_id', $1, true)`, companyID)
 	return err
 }
 

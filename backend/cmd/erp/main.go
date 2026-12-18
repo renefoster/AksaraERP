@@ -22,7 +22,7 @@ import (
 )
 
 const usage = `usage: erp <command>
-  serve            run the API
+  serve            run the API and the event worker
   migrate          apply database migrations
   create-tenant    -slug s -name n -owner-email e -owner-name n
   suspend-tenant   -slug s
@@ -114,10 +114,20 @@ func serve(ctx context.Context) error {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	router := server.New(platform.Config{Pool: pool, Plugins: server.Plugins, Mail: sender, AppURL: appURL,
+		LoginsPerMin: 20, SitePerMin: 300, ClientIPHeader: os.Getenv("CLIENT_IP_HEADER")})
+	ctx, stopWorker := context.WithCancel(ctx)
+	worked := make(chan struct{})
+	go func() {
+		defer close(worked)
+		router.Work(ctx)
+	}()
+	defer func() { // before the pool closes
+		stopWorker()
+		<-worked
+	}()
 	srv := &http.Server{
-		Addr: addr,
-		Handler: server.New(platform.Config{Pool: pool, Plugins: server.Plugins, Mail: sender, AppURL: appURL,
-			LoginsPerMin: 20, ClientIPHeader: os.Getenv("CLIENT_IP_HEADER")}),
+		Addr: addr, Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
 	drained := make(chan error, 1)

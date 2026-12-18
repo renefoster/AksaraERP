@@ -1,0 +1,78 @@
+package api
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const maxBody = 1 << 20
+
+// once runs the route, or returns the saved answer when the same member already sent
+// this request with the same Idempotency-Key. The key is saved in the same transaction
+// as the work, so a failed request leaves no key and can be sent again.
+func (c *Ctx) once(route Route) (any, error) {
+	key := c.Request.Header.Get("Idempotency-Key")
+	if key == "" {
+		if route.NeedsKey {
+			return nil, &Error{Status: http.StatusBadRequest, Code: "key_required", Message: "send an Idempotency-Key header"}
+		}
+		return route.Do(c)
+	}
+	if len(key) > 200 {
+		return nil, BadRequest("the Idempotency-Key is longer than 200 characters")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(nil, c.Request.Body, maxBody))
+	if err != nil {
+		return nil, BadRequest("cannot read the body: " + err.Error())
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	h := sha256.New()
+	fmt.Fprintf(h, "%s %s\n", c.Request.Method, c.Request.URL.RequestURI())
+	h.Write(body)
+	hash := h.Sum(nil)
+
+	// Waits while another request with this key is still running.
+	tag, err := c.Tx.Exec(c, `
+		INSERT INTO idempotency_keys (tenant_id, member_id, key, request_hash) VALUES ($1, $2, $3, $4)
+		ON CONFLICT DO NOTHING`, c.User.TenantID, c.User.MemberID, key, hash)
+	if err != nil {
+		return nil, err
+	}
+	const where = ` WHERE tenant_id = $1 AND member_id = $2 AND key = $3`
+	if tag.RowsAffected() == 0 {
+		var savedHash []byte
+		var saved *string
+		err := c.Tx.QueryRow(c, `SELECT request_hash, response::text FROM idempotency_keys`+where,
+			c.User.TenantID, c.User.MemberID, key).Scan(&savedHash, &saved)
+		if errors.Is(err, pgx.ErrNoRows) { // cleaned up in between
+			return nil, Conflict("key_expired", "this Idempotency-Key has expired")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(savedHash, hash) {
+			return nil, Conflict("key_reused", "this Idempotency-Key was used for a different request")
+		}
+		if saved == nil {
+			return nil, nil
+		}
+		return json.RawMessage(*saved), nil
+	}
+	out, err := route.Do(c)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := jsonOrNil(out)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.Tx.Exec(c, `UPDATE idempotency_keys SET response = $4::json`+where, c.User.TenantID, c.User.MemberID, key, answer)
+	return out, err
+}

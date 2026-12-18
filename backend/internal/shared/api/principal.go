@@ -11,10 +11,15 @@ type RoleKind string
 
 const (
 	Owner  RoleKind = "owner"  // everything
-	Admin  RoleKind = "admin"  // everything, but cannot manage owners
-	Viewer RoleKind = "viewer" // every permission ending in .read
+	Admin  RoleKind = "admin"  // everything not sensitive, and cannot manage owners
+	Viewer RoleKind = "viewer" // every permission ending in .read that is not sensitive
 	Custom RoleKind = "custom" // the listed permissions
 )
+
+// Sensitive reports whether an entity or permission holds private data such as salaries.
+// Its name starts with "sensitive.". Only owners have these permissions by themselves,
+// everyone else needs a custom role, and the audit log keeps no values.
+func Sensitive(name string) bool { return strings.HasPrefix(name, "sensitive.") }
 
 // Grant is one role held by a member. A nil CompanyID covers the whole tenant.
 type Grant struct {
@@ -25,18 +30,31 @@ type Grant struct {
 
 func (g Grant) Has(perm string) bool {
 	switch g.Kind {
-	case Owner, Admin:
+	case Owner:
 		return true
+	case Admin:
+		return !Sensitive(perm)
 	case Viewer:
-		return strings.HasSuffix(perm, ".read")
+		return strings.HasSuffix(perm, ".read") && !Sensitive(perm)
 	}
 	return slices.Contains(g.Permissions, perm)
 }
 
 func (g Grant) covers(companyID string) bool { return g.CompanyID == nil || *g.CompanyID == companyID }
 
-// Principal is the logged-in person, and their membership once a tenant is chosen.
+// Actor says who made a change in the audit log.
+type Actor string
+
+const (
+	ByMember   Actor = "member"
+	ByCustomer Actor = "customer" // a visitor of a tenant's website
+	BySystem   Actor = "system"   // the worker
+)
+
+// Principal is who makes the request: a logged-in person, with their membership once
+// a tenant is chosen, or a customer or the system, which have no account and no grants.
 type Principal struct {
+	Actor     Actor
 	AccountID string
 	SessionID string
 	TenantID  string

@@ -8,7 +8,8 @@ import (
 	"erp/internal/shared/api"
 )
 
-// Plugin describes an optional module. Its routes set Route.Plugin to Key.
+// Plugin describes an optional module. Everything it registers works only in companies
+// that have it switched on.
 type Plugin struct {
 	Key      string
 	Name     string
@@ -98,7 +99,7 @@ func registerPlugins(r *api.Router, catalogue []Plugin) {
 				panic("plugin " + p.Key + " needs " + need + ", which must come earlier in the catalogue")
 			}
 		}
-		p.Register(r)
+		p.Register(r.ForPlugin(p.Key))
 	}
 	const path = "/v1/companies/{company}/plugins"
 	r.Handle(api.Route{Method: "GET", Path: path, Permission: "plugin.read", Scope: api.Company,

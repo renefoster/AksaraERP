@@ -13,7 +13,7 @@ import (
 var Plugins []platform.Plugin
 
 func New(config platform.Config) *api.Router {
-	r := api.NewRouter(config.Pool, platform.Identity)
+	r := api.NewRouter(config.Pool, platform.Identity, api.NewLimiter(config.SitePerMin, config.ClientIPHeader))
 	r.Public("GET /healthz", func(req *http.Request) (any, error) {
 		if err := config.Pool.Ping(req.Context()); err != nil {
 			return nil, &api.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "database unavailable"}

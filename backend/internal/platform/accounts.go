@@ -33,7 +33,7 @@ type identity struct{}
 var Identity api.Identity = identity{}
 
 func (identity) Authenticate(ctx context.Context, tx pgx.Tx, accountID, secret string) (*api.Principal, error) {
-	p := &api.Principal{AccountID: accountID}
+	p := &api.Principal{Actor: api.ByMember, AccountID: accountID}
 	err := tx.QueryRow(ctx, `SELECT id::text FROM sessions WHERE token_hash = $1 AND expires_at > now()`,
 		hashSecret(secret)).Scan(&p.SessionID)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -145,10 +146,18 @@ func (s *Store[T, In, P]) Create(c *api.Ctx, in In, extra map[string]any) (*T, e
 	return out, c.Audit("create", s.Entity, id, nil, out)
 }
 
-// UpdateFromBody changes only the fields present in the request body.
+// UpdateFromBody changes only the fields present in the request body. The client must
+// have seen the latest version, see api.Ctx.CheckVersion.
 func (s *Store[T, In, P]) UpdateFromBody(c *api.Ctx, id string) (*T, error) {
 	old, err := load[In](c, s, s.Table, id, " FOR UPDATE")
 	if err != nil {
+		return nil, err
+	}
+	var version time.Time
+	if err := c.Tx.QueryRow(c, "SELECT updated_at FROM "+s.Table+" WHERE id = $1", id).Scan(&version); err != nil {
+		return nil, err
+	}
+	if err := c.CheckVersion(version); err != nil {
 		return nil, err
 	}
 	before, err := s.Get(c, id)

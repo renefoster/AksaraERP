@@ -156,6 +156,23 @@ func TestEveryTableIsIsolated(t *testing.T) {
 	}
 }
 
+// Guards every future migration: a new table with company data must use isolate_company,
+// unless it is listed here because it is read for the whole tenant.
+func TestCompanyTablesAreIsolatedPerCompany(t *testing.T) {
+	ctx := t.Context()
+	rows, err := owner.Query(ctx, `
+		SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'company_id' AND NOT a.attisdropped
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+		  AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'company_isolation')
+		  AND c.relname <> ALL (ARRAY['branches', 'member_roles', 'invitations', 'company_plugins', 'audit_log', 'event_queue', 'site_domains'])`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || len(bad) > 0 {
+		t.Fatalf("company tables without isolate_company: %v (%v)", bad, err)
+	}
+}
+
 // Contexts must not add up: an account's memberships elsewhere stay invisible inside a tenant.
 func TestEnterReplacesTheContext(t *testing.T) {
 	ctx := t.Context()

@@ -1,6 +1,6 @@
 # AksaraERP: architecture
 
-Status: 2026-12-18. API only, no UI. Build steps 1 and 2 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
+Status: 2026-12-18. API only, no UI. Build steps 1, 2 and 2.5 are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
 
 ## Goal (Rene, 2026-12-18)
 
@@ -29,19 +29,23 @@ ERPNext v16 has 535 DocTypes (191 in Accounts, 77 in Stock). We take the concept
 - A request has one database context at a time: an account or a tenant, never both, so access in two tenants never mixes.
 - Items, customers and suppliers are shared between a tenant's companies; accounts, warehouses and ledgers belong to one company.
 
-## Standard product (first estimate: about 50 tables)
+## Core, basic modules and optional modules (Rene, 2026-12-18)
 
-- **Platform:** tenants, accounts, sessions, members, invitations, roles, plugins, audit log (built); plans and subscriptions later
-- **Organisation:** companies, branches, fiscal years, periods, currencies, exchange rates, number series
-- **Master data:** items, item groups, units, unit conversions, price lists, prices, parties (customer, supplier), addresses, contacts
-- **Accounting:** accounts, journals and lines, GL entries, taxes, invoices and lines, payments and allocations, bank accounts
-- **Stock:** warehouses, stock movements and lines, stock ledger, stock balances
-- **Buying:** purchase orders, goods receipts
-- **Selling:** quotations, sales orders, deliveries
+- **Core** is always on and used by every module:
+  - Platform: tenants, accounts, sessions, members, invitations, roles, plugins, audit log (built); plans and subscriptions later
+  - Organisation: companies, branches (built); fiscal years, periods, currencies, exchange rates, number series
+  - Master data: items, units, price lists, parties (customer, supplier), addresses, contacts
+  - Employee basics: name, position, branch, status. Nothing private.
+  - Engines: journals and general ledger, stock ledger and valuation, tax calculation
+  - Buying and selling documents
+- **Basic modules** come with the standard product: Accounting (reports, reconciliation, closing), Employee Management, Payroll, Asset Management.
+- **Optional modules:** advanced Inventory, Tax reporting, POS, Maintenance, MyWebsite, Store, Booking, and later CRM, Manufacturing, Projects and others.
 
-## Plugins
+Basic journals are posted even when the Accounting module is off, so its history is complete when it is switched on. Dependencies go one way: Payroll and Assets post to the journal engine, which knows neither.
 
-CRM, Manufacturing, Projects, Assets, HR, Payroll (PPh 21, BPJS), Point of Sale, Quality, Support, and industry packs.
+MyWebsite gives each company one website. Store and Booking are separate modules that require it; Store uses the same items, prices and stock as POS.
+
+## Modules (plugins)
 
 - Catalogue: in code (`internal/server`), with key, name and required plugins
 - `tenant_plugins`: what the tenant has bought
@@ -49,18 +53,51 @@ CRM, Manufacturing, Projects, Assets, HR, Payroll (PPh 21, BPJS), Point of Sale,
 
 Rules:
 
-- First-party code in the same repo, one folder per plugin with its own schema, routes and tests.
-- All plugin tables are created for everyone by normal migrations. Installing is only a data change, so it is instant and needs no deployment.
-- The API refuses a plugin that is off. Switching it off keeps the data.
+- Our own code in the same repo, one folder per plugin with its own routes and tests. No uploaded third-party code.
+- Migrations of all plugins are one sequence and create the tables for everyone. Installing is only a data change, so it is instant and needs no deployment.
+- Everything a plugin registers is bound to it automatically: routes, listeners and public pages stop when the plugin is off. Switching it off keeps the data.
 - The core never imports a plugin. A plugin uses the core's services and events.
 - A plugin cannot be switched off while another enabled plugin requires it.
 - Extra fields per tenant: a validated `custom_fields` JSONB column, with definitions per tenant.
+
+### Events
+
+Modules work together through `api.Event` (`internal/shared/api/events.go`):
+
+- **InTx** listeners run in the publisher's transaction. If one fails, everything is undone. Use it for postings.
+- **Later** listeners run in the worker after the commit, from the `event_queue` table, and again until they succeed (after 1 minute, then up to 1 hour apart). Database changes happen exactly once; email or calls to other systems can happen twice, so they need their own protection.
+- While a plugin is off, new events skip it and events already queued for it wait.
+- Payloads hold ids, never private data.
+
+## Private data
+
+- Salaries, ID numbers, bank accounts and similar go in their own tables, never in employee basics.
+- Their entity name starts with `sensitive.` (for example `sensitive.salary`). Then only Owner has the permissions by itself; Administrator and Viewer do not, and nobody can hand them out without holding them. The audit log records which fields changed, not the values.
+- Ledger tables and tables with personal data call `isolate_company` in their migration, other tables `isolate_tenant`. With `isolate_company` the database shows no rows until the request has been allowed into that company.
+- Payroll posts totals per account, not per person.
+- Saved answers for an `Idempotency-Key` hold the response as sent, for seven days.
+- Before real employee data: encrypt the private columns, and add two-factor login.
+
+## Public websites
+
+- Routes with scope `Site` need no login. The domain in the path finds the company through `site_domains`.
+- They run in the database context `app.site`, where the tenant's own tables show nothing. A table opts in with a policy for published rows:
+
+```sql
+CREATE POLICY published ON pages FOR SELECT USING (published
+    AND tenant_id = nullif(current_setting('app.site', true), '')::uuid
+    AND company_id = nullif(current_setting('app.company_id', true), '')::uuid);
+```
+
+- GET only for now. Contact forms, checkout and booking need public writes, which come with those modules.
+- MyWebsite must prove that a tenant owns a domain before it writes to `site_domains`.
+- Customers get their own login, separate from staff accounts. Websites run on a different domain than the ERP, and pages are built from blocks, not free HTML or scripts.
 
 ## Ledger rules
 
 - Every posted journal balances; the database checks this at commit.
 - Ledger rows are never updated or deleted. Cancelling writes reversing rows.
-- Document, stock and journal are posted in one transaction. Retrying a request never posts twice.
+- Document, stock and journal are posted in one transaction. Routes that post set `NeedsKey`, so sending a request again never posts twice.
 - Nothing posts into a closed period.
 - Money and quantity use `numeric`, never floating point.
 - Stock valuation starts with moving average; FIFO comes later.
@@ -69,10 +106,13 @@ Rules:
 
 1. Repo, PostgreSQL, migrations, tenant isolation with tests
 2. Organisation, users, roles, plugin registry
-3. Accounting core: accounts, journals, GL, periods, Indonesian chart of accounts
-4. Items, warehouses, stock ledger, moving average
-5. Buying and Selling, through to invoice and payment
-6. First plugin: CRM (small, proves the plugin rules)
-7. HR, then Payroll
+   - 2.5. Module foundation: events, worker, idempotency, versions, private data, public sites
+3. Journal engine and basic Accounting: accounts, journals, GL, periods, Indonesian chart of accounts
+4. Employee basics and Employee Management
+5. Asset Management (small, proves that a module can post journals)
+6. Items, warehouses, stock ledger, moving average
+7. Buying and Selling, through to invoice and payment
+8. Payroll (PPh 21, BPJS); moves before step 6 if the first customers need HR more than stock
+9. MyWebsite, then Store and Booking
 
-Each step ends with a spec, tests and a working API. Step 5 is checked against the same scenarios in ERPNext (`reference/`).
+Each step ends with a spec, tests and a working API. Step 7 is checked against the same scenarios in ERPNext (`reference/`).
