@@ -95,6 +95,8 @@ func register(r *api.Router) {
 	accounts.Register(r, path+"/accounts", api.Route{Scope: api.Company})
 	costCenters.Register(r, path+"/cost-centers", api.Route{Scope: api.Company})
 	drafts.Register(r, path+"/journal-drafts", api.Route{Scope: api.Company})
+	recurring.Register(r, path+"/recurring-journals", api.Route{Scope: api.Company})
+	api.Daily.Later(r, makeRecurringDrafts)
 	add := func(method, p, permission string, do func(*api.Ctx) (any, error)) {
 		r.Handle(api.Route{Method: method, Path: path + p, Permission: permission, Scope: api.Company, Do: do})
 	}
@@ -121,12 +123,16 @@ func register(r *api.Router) {
 	add("POST", "/close", "accounting_period.close", closePeriod)
 	add("POST", "/reopen", "accounting_period.reopen", reopenPeriod)
 
-	add("GET", "/reports/trial-balance", "accounting_report.read", trialBalance)
-	add("GET", "/reports/general-ledger", "accounting_report.read", generalLedger)
-	add("GET", "/reports/profit-loss", "accounting_report.read", profitLoss)
-	add("GET", "/reports/balance-sheet", "accounting_report.read", balanceSheet)
-	add("GET", "/reports/cash-flow", "accounting_report.read", cashFlow)
-	add("GET", "/reports/equity-changes", "accounting_report.read", equityChanges)
+	add("GET", "/reports/trial-balance", "accounting_report.read", report("trial-balance", trialBalance))
+	add("GET", "/reports/general-ledger", "accounting_report.read", report("general-ledger", generalLedger))
+	add("GET", "/reports/profit-loss", "accounting_report.read", report("profit-loss", profitLoss))
+	add("GET", "/reports/balance-sheet", "accounting_report.read", report("balance-sheet", balanceSheet))
+	add("GET", "/reports/cash-flow", "accounting_report.read", report("cash-flow", cashFlow))
+	add("GET", "/reports/equity-changes", "accounting_report.read", report("equity-changes", equityChanges))
+	add("GET", "/reports/budget", "accounting_report.read", report("budget", budgetReport))
+
+	add("GET", "/budgets", "budget.read", listBudgets)
+	add("PUT", "/budgets", "budget.update", setBudgets)
 }
 
 // setRole gives a role to another account of the same category.

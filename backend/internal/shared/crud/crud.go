@@ -29,12 +29,13 @@ type Store[T any, In any, P Input[In]] struct {
 	Table         string
 	View          string // read records from this view instead of Table
 	CompanyScoped bool
-	Order         string                  // SQL, e.g. "code"
-	Search        []string                // columns matched by ?q=
-	Filters       []string                // columns matched by ?column=value
-	Defaults      In                      // starting point for a new record
-	OnUpdate      func(old, new In) error // rules that compare old and new
-	OnDelete      func(old T) error       // rules that protect a record
+	Order         string                        // SQL, e.g. "code"
+	Search        []string                      // columns matched by ?q=
+	Filters       []string                      // columns matched by ?column=value
+	Defaults      In                            // starting point for a new record
+	OnCreate      func(c *api.Ctx, in In) error // rules for what clients create
+	OnUpdate      func(old, new In) error       // rules that compare old and new
+	OnDelete      func(old T) error             // rules that protect a record
 }
 
 // List is a page of records.
@@ -113,6 +114,11 @@ func (s *Store[T, In, P]) CreateFromBody(c *api.Ctx) (*T, error) {
 	in := s.Defaults
 	if err := c.Decode(&in); err != nil {
 		return nil, err
+	}
+	if s.OnCreate != nil {
+		if err := s.OnCreate(c, in); err != nil {
+			return nil, err
+		}
 	}
 	return s.Create(c, in, nil)
 }
