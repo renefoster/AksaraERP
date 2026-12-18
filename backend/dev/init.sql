@@ -1,0 +1,7 @@
+-- Runs once, when the local database volume is created.
+-- erp_owner owns the tables and runs migrations. erp_app is what the API uses.
+-- Neither is a superuser, so Row Level Security applies to both.
+CREATE ROLE erp_owner LOGIN PASSWORD 'dev';
+CREATE ROLE erp_app LOGIN PASSWORD 'dev';
+CREATE DATABASE erp OWNER erp_owner;
+CREATE DATABASE erp_test OWNER erp_owner;

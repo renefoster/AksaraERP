@@ -1,0 +1,14 @@
+# Local development only; the passwords are not secrets and the port is bound to 127.0.0.1.
+name: erp-modular
+services:
+  db:
+    image: docker.io/library/postgres:16
+    environment:
+      POSTGRES_PASSWORD: dev
+    ports:
+      - 127.0.0.1:5435:5432
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./backend/dev/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z
+volumes:
+  db-data:

@@ -1,0 +1,43 @@
+# ERPNext as a behaviour reference only, not part of the product. Ports are bound to 127.0.0.1.
+name: erpnext-reference
+
+# keep-id (needed so bind-mounted files stay owned by the host user) cannot run inside a pod
+x-podman:
+  in_pod: false
+
+services:
+  mariadb:
+    image: docker.io/library/mariadb:11.8
+    # Flags required by Frappe, taken from frappe_docker
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_AUTO_UPGRADE: 1
+    volumes:
+      - mariadb-data:/var/lib/mysql
+
+  redis-cache:
+    image: docker.io/library/redis:alpine
+
+  redis-queue:
+    image: docker.io/library/redis:alpine
+
+  frappe:
+    image: docker.io/frappe/bench:latest
+    userns_mode: keep-id:uid=1000,gid=1000
+    init: true
+    # Idles until setup.sh has created the site
+    command: bash -lc 'if [ -f bench/sites/.ready ]; then cd bench && exec bench start; else exec sleep infinity; fi'
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:z
+    ports:
+      - 127.0.0.1:8000:8000
+      - 127.0.0.1:9000:9000
+
+volumes:
+  mariadb-data:

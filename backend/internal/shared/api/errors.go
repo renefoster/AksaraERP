@@ -1,0 +1,74 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Error is a failure the client may see. Any other error becomes a bare 500.
+type Error struct {
+	Status  int               `json:"-"`
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Fields  map[string]string `json:"fields,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func BadRequest(msg string) error {
+	return &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: msg}
+}
+func Unauthorized(msg string) error {
+	return &Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: msg}
+}
+func Forbidden(msg string) error {
+	return &Error{Status: http.StatusForbidden, Code: "forbidden", Message: msg}
+}
+func NotFound() error {
+	return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "not found"}
+}
+func Conflict(code, msg string) error {
+	return &Error{Status: http.StatusConflict, Code: code, Message: msg}
+}
+
+// Fields collects validation messages per input field.
+type Fields map[string]string
+
+func (f Fields) Check(ok bool, field, msg string) {
+	if _, seen := f[field]; !ok && !seen {
+		f[field] = msg
+	}
+}
+
+func (f Fields) Err() error {
+	if len(f) == 0 {
+		return nil
+	}
+	return &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: "validation failed", Fields: f}
+}
+
+// IsDBCode reports whether err is a PostgreSQL error with this SQLSTATE.
+func IsDBCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
+// toError maps any error to what the client sees; nil means an internal error.
+func toError(err error) *Error {
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+	case errors.Is(err, pgx.ErrNoRows):
+		errors.As(NotFound(), &e)
+	case IsDBCode(err, "23505"):
+		errors.As(Conflict("duplicate", "a record with the same unique value already exists"), &e)
+	case IsDBCode(err, "23503"):
+		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid_reference", Message: "a referenced record does not exist"}
+	case IsDBCode(err, "23514"), IsDBCode(err, "22P02"), IsDBCode(err, "22021"), IsDBCode(err, "22P05"):
+		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: "a value is not allowed"}
+	}
+	return e
+}
