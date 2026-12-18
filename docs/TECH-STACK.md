@@ -14,7 +14,7 @@ Updated 2026-12-18. **In use** = in the repo now. **Decided** = chosen by Rene. 
 - **Database access**: `pgx` v5, plain SQL. In use.
 - **Migrations**: `goose` v3, SQL files embedded in the binary (`erp migrate`). In use.
 - **CRUD**: our own generic `crud` package; special queries in plain SQL. In use. `sqlc` only if plain SQL becomes a burden.
-- **Decimals**: `numeric` in PostgreSQL, a decimal type in Go, never `float64`. Library to pick in the accounting step. Proposed.
+- **Decimals**: `numeric` in PostgreSQL, `shopspring/decimal` in Go, never `float64`; strings in JSON. In use.
 - **API contract**: OpenAPI, which also generates the TypeScript types for the UI. Proposed.
 - **Login**: server-side sessions with bearer tokens, passwords hashed with Argon2id. In use.
 - **Email**: SMTP from the standard library, so any provider works; printed to the log in development. In use, not yet tried with a real SMTP server.

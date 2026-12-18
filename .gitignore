@@ -2,3 +2,7 @@
 node_modules/
 .env
 demo-login.txt
+
+# Full-size originals stay local; the repo has the trimmed copies
+/logo/light-mode.png
+/logo/dark-mode.png

@@ -14,6 +14,7 @@ type Plugin struct {
 	Key      string
 	Name     string
 	Requires []string // plugins that must be on in the same company
+	Standard bool     // part of the standard product: a new tenant has it, switched on in its first company
 	Register func(*api.Router)
 }
 

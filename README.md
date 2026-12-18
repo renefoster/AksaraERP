@@ -1,6 +1,11 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/dark-mode-trimmed.png">
+  <img src="logo/light-mode-trimmed.png" alt="AksaraERP, modular enterprise suite" width="420">
+</picture>
+
 # AksaraERP
 
-Multi-tenant ERP: Go backend, PostgreSQL. API only. [Design](docs/ARCHITECTURE.md), [API](docs/API.md), [tech stack](docs/TECH-STACK.md).
+Multi-tenant ERP: Go backend, PostgreSQL. API only. [Design](docs/ARCHITECTURE.md), [API](docs/API.md), [accounting](docs/ACCOUNTING.md), [tech stack](docs/TECH-STACK.md).
 
 Needs Go 1.27+, Podman and podman-compose.
 

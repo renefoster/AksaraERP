@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 
 	"erp/internal/db"
+	"erp/internal/ledger"
 	"erp/internal/platform"
 	"erp/internal/server"
 	"erp/internal/shared/api"
@@ -52,7 +55,7 @@ type salaryInput struct {
 
 func (*salaryInput) Validate() error { return nil }
 
-var fakePlugins = []platform.Plugin{
+var fakePlugins = append(slices.Clone(server.Plugins), []platform.Plugin{
 	{Key: "base", Name: "Base", Register: func(r *api.Router) {
 		const path = "/v1/companies/{company}/base"
 		r.Handle(api.Route{Method: "GET", Path: path, Permission: "base.read", Scope: api.Company,
@@ -68,6 +71,20 @@ var fakePlugins = []platform.Plugin{
 					return nil, err
 				}
 				return s, sold.Publish(c, s)
+			}})
+		r.Handle(api.Route{Method: "POST", Path: path + "/invoice", Permission: "base.sell", Scope: api.Company, Status: 201,
+			Do: func(c *api.Ctx) (any, error) {
+				var in struct {
+					ID string `json:"id"`
+				}
+				if err := c.Decode(&in); err != nil {
+					return nil, err
+				}
+				return ledger.Post(c, ledger.Entry{Date: "2026-03-01", Description: "Sale", Source: "base", SourceID: in.ID, Lines: []ledger.Line{
+					{Role: "receivable", Debit: decimal.NewFromInt(111)},
+					{Role: "sales", Credit: decimal.NewFromInt(100)},
+					{Role: "vat_out", Credit: decimal.NewFromInt(11)},
+				}})
 			}})
 	}},
 	{Key: "extra", Name: "Extra", Requires: []string{"base"}, Register: func(r *api.Router) {
@@ -110,7 +127,7 @@ var fakePlugins = []platform.Plugin{
 			return obj{"rows": n}, err
 		}})
 	}},
-}
+}...)
 
 var allow13 bool
 

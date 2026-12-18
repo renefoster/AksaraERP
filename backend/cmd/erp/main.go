@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string) error {
 	case "migrate":
 		return db.Migrate(ctx, pool)
 	case "create-tenant":
-		id, password, err := platform.Provision(ctx, pool, in)
+		id, password, err := platform.Provision(ctx, pool, server.Plugins, in)
 		if err != nil {
 			return err
 		}
