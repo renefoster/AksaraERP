@@ -34,8 +34,8 @@ var Identity api.Identity = identity{}
 
 func (identity) Authenticate(ctx context.Context, tx pgx.Tx, accountID, secret string) (*api.Principal, error) {
 	p := &api.Principal{Actor: api.ByMember, AccountID: accountID}
-	err := tx.QueryRow(ctx, `SELECT id::text FROM sessions WHERE token_hash = $1 AND expires_at > now()`,
-		hashSecret(secret)).Scan(&p.SessionID)
+	err := tx.QueryRow(ctx, `SELECT id::text, mfa FROM sessions WHERE token_hash = $1 AND expires_at > now()`,
+		hashSecret(secret)).Scan(&p.SessionID, &p.MFA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, api.Unauthorized("the session is invalid or has expired")
 	}
@@ -97,6 +97,7 @@ func (m *module) login(r *http.Request) (any, error) {
 	var in struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if err := api.Decode(r, &in); err != nil {
 		return nil, err
@@ -110,35 +111,26 @@ func (m *module) login(r *http.Request) (any, error) {
 
 	email := normalizeEmail(in.Email)
 	var out *session
+	var refused *api.Error
 	err = db.With(ctx, m.Pool, db.Email, email, func(tx pgx.Tx) error {
-		var id, hash string
-		var locked bool
-		err := tx.QueryRow(ctx, `
-			SELECT id::text, password_hash, coalesce(locked_until > now(), false)
-			FROM accounts WHERE email = $1 FOR UPDATE`, email).Scan(&id, &hash, &locked)
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM accounts WHERE email = $1`, email).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			verifyPassword(in.Password, dummyHash)
+			refused = errWrongLogin
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		correct := verifyPassword(in.Password, hash)
-		if locked {
-			return nil
-		}
-		if !correct {
-			_, err := tx.Exec(ctx, `
-				UPDATE accounts SET
-					failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END,
-					locked_until  = CASE WHEN failed_logins + 1 >= $2 THEN now() + make_interval(mins => $3) END
-				WHERE id = $1`, id, maxLoginFails, lockoutMinutes)
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE accounts SET failed_logins = 0, locked_until = NULL WHERE id = $1`, id); err != nil {
-			return err
-		}
 		if err := db.Enter(ctx, tx, db.Account, id); err != nil {
+			return err
+		}
+		mfa, err := checkLogin(ctx, tx, id, in.Password, in.Code)
+		if errors.As(err, &refused) {
+			return nil // commit, so the failure counts
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
@@ -146,15 +138,15 @@ func (m *module) login(r *http.Request) (any, error) {
 		}
 		token, tokenHash := newToken(id)
 		out = &session{Token: token, ExpiresAt: time.Now().Add(sessionLife)}
-		_, err = tx.Exec(ctx, `INSERT INTO sessions (account_id, token_hash, expires_at) VALUES ($1, $2, $3)`, id, tokenHash, out.ExpiresAt)
+		_, err = tx.Exec(ctx, `INSERT INTO sessions (account_id, token_hash, expires_at, mfa) VALUES ($1, $2, $3, $4)`,
+			id, tokenHash, out.ExpiresAt, mfa)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if out == nil {
-		// One answer for every failure, so nobody can probe for accounts or lockouts.
-		return nil, api.Unauthorized("wrong email or password, or too many attempts; try again later")
+	if refused != nil {
+		return nil, refused
 	}
 	return out, nil
 }
@@ -168,13 +160,16 @@ type account struct {
 	ID        string    `json:"id"`
 	Email     string    `json:"email"`
 	Name      string    `json:"name"`
+	MFA       bool      `json:"mfa"` // two-factor login is on
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func getMe(c *api.Ctx) (any, error) {
 	var a account
-	err := c.Tx.QueryRow(c, `SELECT id::text, email, name, created_at FROM accounts WHERE id = $1`, c.User.AccountID).
-		Scan(&a.ID, &a.Email, &a.Name, &a.CreatedAt)
+	err := c.Tx.QueryRow(c, `
+		SELECT id::text, email, name, EXISTS (SELECT 1 FROM account_mfa WHERE confirmed), created_at
+		FROM accounts WHERE id = $1`, c.User.AccountID).
+		Scan(&a.ID, &a.Email, &a.Name, &a.MFA, &a.CreatedAt)
 	return a, err
 }
 
@@ -243,11 +238,13 @@ func changeOwnPassword(c *api.Ctx) (any, error) {
 	return nil, setPassword(c, c.Tx, c.User.AccountID, in.New, c.User.SessionID)
 }
 
-// setPassword also ends every session except keepSession and voids open reset links.
+// setPassword also ends every session except keepSession and voids open reset links. It lifts
+// a lockout, except with two-factor login: whoever reads the email could then try codes forever.
 func setPassword(ctx context.Context, tx pgx.Tx, accountID, password, keepSession string) error {
 	b := &pgx.Batch{}
-	b.Queue(`UPDATE accounts SET password_hash = $2, failed_logins = 0, locked_until = NULL, updated_at = now() WHERE id = $1`,
-		accountID, hashPassword(password))
+	b.Queue(`UPDATE accounts SET password_hash = $2, updated_at = now() WHERE id = $1`, accountID, hashPassword(password))
+	b.Queue(`UPDATE accounts SET failed_logins = 0, locked_until = NULL
+		WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM account_mfa WHERE account_id = $1 AND confirmed)`, accountID)
 	b.Queue(`DELETE FROM sessions WHERE account_id = $1 AND id::text <> $2`, accountID, keepSession)
 	b.Queue(`DELETE FROM password_resets WHERE account_id = $1`, accountID)
 	return tx.SendBatch(ctx, b).Close()

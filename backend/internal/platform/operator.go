@@ -132,3 +132,31 @@ func RevokePlugin(ctx context.Context, owner *pgxpool.Pool, catalogue []Plugin, 
 		return err
 	})
 }
+
+// ResetMFA switches two-factor login off for someone who lost their phone, and logs them
+// out everywhere. Check who is asking first: this removes the second lock on the account.
+func ResetMFA(ctx context.Context, owner *pgxpool.Pool, email string) error {
+	email = normalizeEmail(email)
+	return db.With(ctx, owner, db.Email, email, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM accounts WHERE email = $1`, email).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("no account %q", email)
+		}
+		if err != nil {
+			return err
+		}
+		if err := db.Enter(ctx, tx, db.Account, id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM account_mfa WHERE account_id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%q does not use two-factor login", email)
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE account_id = $1`, id)
+		return err
+	})
+}

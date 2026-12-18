@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -20,7 +21,9 @@ import (
 	"erp/internal/platform"
 	"erp/internal/server"
 	"erp/internal/shared/api"
+	"erp/internal/shared/crud"
 	"erp/internal/shared/mail"
+	"erp/internal/shared/secret"
 )
 
 const password = "correct horse battery"
@@ -35,6 +38,9 @@ var (
 
 func TestMain(m *testing.M) {
 	owner, app = dbtest.Open()
+	if err := secret.SetKey(base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
+		panic(err)
+	}
 	if _, err := owner.Exec(context.Background(), fakeTables); err != nil {
 		panic(err)
 	}
@@ -590,6 +596,9 @@ func TestUnclearPluginRoutesPanic(t *testing.T) {
 		func(r *api.Router) { r.Handle(api.Route{Method: "GET", Path: "/c", Permission: "x.read"}) },
 		func(r *api.Router) {
 			r.Handle(api.Route{Method: "POST", Path: "/v1/sites/{domain}/x", Scope: api.Site})
+		},
+		func(r *api.Router) { // encrypted columns without "sensitive."
+			(&crud.Store[salary, salaryInput, *salaryInput]{Entity: "salary"}).Register(r, "/v1/companies/{company}/s", api.Route{Scope: api.Company})
 		},
 	} {
 		func() {

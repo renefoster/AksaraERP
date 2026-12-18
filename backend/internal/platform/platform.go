@@ -82,6 +82,9 @@ func Register(r *api.Router, config Config) {
 	r.Handle(api.Route{Method: "GET", Path: "/v1/me", Scope: api.Account, Do: getMe})
 	r.Handle(api.Route{Method: "PATCH", Path: "/v1/me", Scope: api.Account, Do: updateMe})
 	r.Handle(api.Route{Method: "PUT", Path: "/v1/me/password", Scope: api.Account, Do: changeOwnPassword})
+	r.Handle(api.Route{Method: "POST", Path: "/v1/me/mfa", Scope: api.Account, Do: startMFA})
+	r.Handle(api.Route{Method: "POST", Path: "/v1/me/mfa/confirm", Scope: api.Account, Do: confirmMFA})
+	r.Handle(api.Route{Method: "POST", Path: "/v1/me/mfa/disable", Scope: api.Account, Do: disableMFA})
 	r.Handle(api.Route{Method: "GET", Path: "/v1/me/tenants", Scope: api.Account, Do: myTenants})
 
 	r.Handle(api.Route{Method: "GET", Path: "/v1/access", Scope: api.Member, Do: access(r)})

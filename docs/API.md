@@ -9,9 +9,9 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
 - **Idempotency-Key** header: accepted on every write inside a tenant, required where noted. Use a new random value per action and the same one when sending it again: the first answer comes back and nothing happens twice. Keys belong to one member and last seven days.
 - **DELETE** works only for records nothing refers to; otherwise switch them off with `active: false`.
 - **Errors** look like `{"error": {"code", "message", "fields"}}`.
-  - 400 `bad_request`, `tenant_required`, `invalid_token`, `key_required`; 401 `unauthorized`; 404 `not_found`; 429 `rate_limited`
-  - 403 `forbidden`, `not_a_member`, `tenant_suspended`, `plugin_disabled`
-  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`
+  - 400 `bad_request`, `tenant_required`, `invalid_token`, `key_required`; 401 `unauthorized`, and `mfa_required` at login; 404 `not_found`; 429 `rate_limited`
+  - 403 `forbidden`, `not_a_member`, `tenant_suspended`, `plugin_disabled`, `wrong_credentials`, `mfa_required` (private data without two-factor login)
+  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`, `mfa_enabled`, `mfa_not_started`
   - 422 `invalid` (see `fields`) or `invalid_reference`; 428 `version_required`
 - Each request is one database transaction: it succeeds completely or changes nothing.
 
@@ -19,7 +19,7 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
 
 Limited to 20 calls per minute per client address.
 
-- `POST /auth/login` with `email`, `password` returns `token` and `expires_at` (24 hours)
+- `POST /auth/login` with `email`, `password` returns `token` and `expires_at` (24 hours). With two-factor login on, the right password alone gives 401 `mfa_required`: send it again with `code`.
 - `POST /auth/forgot-password` with `email`: always 204; sends a link when the account exists
 - `POST /auth/reset-password` with `token`, `password`: ends all sessions
 - `POST /auth/accept-invitation` with `token`, and for a new person also `name` and `password`. Returns `tenant_id`; log in afterwards.
@@ -29,8 +29,11 @@ Limited to 20 calls per minute per client address.
 These need no tenant.
 
 - `POST /auth/logout`
-- `GET /me`, `PATCH /me` with `name`
+- `GET /me`, `PATCH /me` with `name`. `mfa` says whether two-factor login is on.
 - `PUT /me/password` with `current_password`, `new_password`; ends the other sessions
+- `POST /me/mfa` with `password`: start two-factor login. Returns `secret` and `url`; show `url` as a QR code for an authenticator app.
+- `POST /me/mfa/confirm` with `code`: switches it on and ends the other sessions. Wrong codes count towards the lockout.
+- `POST /me/mfa/disable` with `password`, `code`
 - `GET /me/tenants`: the tenants to choose from
 
 ## Tenant
@@ -122,7 +125,9 @@ All under `/companies/{company}/accounting`, needs the plugin `accounting`, whic
 - A tenant always keeps at least one active owner.
 - Members, invitations, roles and the audit log need a role that covers the whole tenant.
 - An inactive company is read-only.
-- Five wrong passwords lock the account for 15 minutes; a password reset unlocks.
+- Permissions that start with `sensitive.` also need a session with two-factor login, for owners too. Everyone else may switch it on.
+- Five wrong passwords or codes lock the account for 15 minutes. A password reset unlocks, except with two-factor login. A code works once.
+- A tenant cannot switch off someone's two-factor login. After a lost phone the operator runs `erp reset-mfa`.
 
 ## Public websites
 
@@ -132,7 +137,7 @@ All under `/companies/{company}/accounting`, needs the plugin `accounting`, whic
 
 For the platform owner, with the database owner's connection:
 
-`erp create-tenant`, `suspend-tenant`, `resume-tenant`, `grant-plugin`, `revoke-plugin`. Run `erp` to see the options.
+`erp create-tenant`, `suspend-tenant`, `resume-tenant`, `grant-plugin`, `revoke-plugin`, `reset-mfa`. Run `erp` to see the options.
 
 ## Adding a module
 
@@ -155,4 +160,4 @@ pos.Sold.InTx(r, postJournal)                         // in the module that list
 pos.Sold.Later(r, updateReport)
 ```
 
-Shared packages: `internal/shared/api` (routing, permissions, errors, validation, audit), `internal/shared/crud`, `internal/shared/mail`, `internal/db`, `internal/db/dbtest`.
+Shared packages: `internal/shared/api` (routing, permissions, errors, validation, audit), `internal/shared/crud`, `internal/shared/secret` (encrypted columns), `internal/shared/mail`, `internal/db`, `internal/db/dbtest`.
