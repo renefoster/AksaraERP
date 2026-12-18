@@ -5,13 +5,14 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
 ## Conventions
 
 - **Lists** return `{"data": [...], "total": n}` and accept `limit` (50 by default, at most 200), `offset` and, where noted, `q` (text search) and filters. `/permissions`, `/plugins` and a user's roles return only `data`.
-- **PATCH** changes only the fields you send. Unknown fields are refused.
+- **PATCH** changes only the fields you send. Unknown fields are refused. Send the record's `updated_at` in the `If-Match` header; if someone changed the record meanwhile you get 409 `changed` and must load it again. Only `PATCH /me` does not need it.
+- **Idempotency-Key** header: accepted on every write inside a tenant, required where noted. Use a new random value per action and the same one when sending it again: the first answer comes back and nothing happens twice. Keys belong to one member and last seven days.
 - **DELETE** works only for records nothing refers to; otherwise switch them off with `active: false`.
 - **Errors** look like `{"error": {"code", "message", "fields"}}`.
-  - 400 `bad_request`, `tenant_required`, `invalid_token`; 401 `unauthorized`; 404 `not_found`; 429 `rate_limited`
+  - 400 `bad_request`, `tenant_required`, `invalid_token`, `key_required`; 401 `unauthorized`; 404 `not_found`; 429 `rate_limited`
   - 403 `forbidden`, `not_a_member`, `tenant_suspended`, `plugin_disabled`
-  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`
-  - 422 `invalid` (see `fields`) or `invalid_reference`
+  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`
+  - 422 `invalid` (see `fields`) or `invalid_reference`; 428 `version_required`
 - Each request is one database transaction: it succeeds completely or changes nothing.
 
 ## Without a login
@@ -81,18 +82,23 @@ Filters: `q`, `active`.
 
 ## Audit log
 
-- `GET /audit-log`: `audit.read`. Filters: `entity`, `entity_id`, `member_id`, `company_id`, `action`.
+- `GET /audit-log`: `audit.read`. Filters: `entity`, `entity_id`, `member_id`, `company_id`, `action`, `actor`.
+- `actor` is `member`, `customer` or `system`; `member_id` is set only for `member`. Values of private data are shown as `[hidden]`.
 
 ## Access rules
 
 - One account can belong to several tenants, with different roles in each.
-- Built-in roles, which cannot be changed: **Owner** (everything), **Administrator** (everything except managing owners), **Viewer** (every `.read`). They include new modules automatically.
+- Built-in roles, which cannot be changed: **Owner** (everything), **Administrator** (everything except managing owners and `sensitive.` permissions), **Viewer** (every `.read` that is not `sensitive.`). They include new modules automatically.
 - A tenant can switch a membership off, but can never change a person's name, email or password.
 - Nobody can give, edit or take over more access than they have themselves.
 - A tenant always keeps at least one active owner.
 - Members, invitations, roles and the audit log need a role that covers the whole tenant.
 - An inactive company is read-only.
 - Five wrong passwords lock the account for 15 minutes; a password reset unlocks.
+
+## Public websites
+
+`GET /v1/sites/{domain}/...`: no login, only published data, limited to 300 calls per minute per client address. An unknown domain, suspended tenant, inactive company or switched-off plugin gives 404. No module uses it yet.
 
 ## Operator commands
 
@@ -109,6 +115,16 @@ branches := &crud.Store[Branch, BranchInput, *BranchInput]{
 	Entity: "branch", Table: "branches", Order: "code", Search: []string{"code", "name"},
 }
 branches.Register(r, "/v1/companies/{company}/branches", api.Route{Scope: api.Company})
+```
+
+A plugin registers the same way, through the router it is given. To react to another module, listen to its event (rules in [ARCHITECTURE.md](ARCHITECTURE.md#modules-plugins), working example in `internal/server/modules_test.go`):
+
+```go
+var Sold = api.Event[Sale]{Name: "pos.sold"}          // in the module that owns it
+err := Sold.Publish(c, sale)
+
+pos.Sold.InTx(r, postJournal)                         // in the module that listens
+pos.Sold.Later(r, updateReport)
 ```
 
 Shared packages: `internal/shared/api` (routing, permissions, errors, validation, audit), `internal/shared/crud`, `internal/shared/mail`, `internal/db`, `internal/db/dbtest`.

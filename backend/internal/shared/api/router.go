@@ -36,16 +36,22 @@ const (
 	Member
 	// Account needs only a login. No tenant is chosen and only the caller's own account is visible.
 	Account
+	// Site is public: no login. {domain} in the path names the website, and the handler
+	// sees only rows with a policy for the context db.Site. Plugins only, GET only.
+	Site
 )
+
+const sitePrefix = "/v1/sites/{domain}/"
 
 type Route struct {
 	Method, Path string
 	Permission   string
 	Scope        Scope
-	Plugin       string // the company must have this plugin switched on
-	WhenInactive bool   // allow writes while the company is inactive
-	Status       int    // success status, 200 by default
+	NeedsKey     bool // refuse requests without an Idempotency-Key; for everything that posts
+	WhenInactive bool // allow writes while the company is inactive
+	Status       int  // success status, 200 by default
 	Do           func(*Ctx) (any, error)
+	plugin       string // the company must have this plugin switched on; set by Handle
 }
 
 // Ctx is one authorized request. Everything in it runs in one transaction.
@@ -53,8 +59,10 @@ type Ctx struct {
 	context.Context
 	Tx        pgx.Tx
 	User      *Principal
-	CompanyID string // set for Company scope
-	Request   *http.Request
+	CompanyID string        // set for Company scope
+	Request   *http.Request // nil when the worker delivers an event
+	router    *registry
+	depth     int // events published by listeners of events
 	after     []func(context.Context)
 }
 
@@ -66,16 +74,30 @@ type Identity interface {
 	EnterTenant(ctx context.Context, tx pgx.Tx, p *Principal, tenantID string) error
 }
 
+// Router registers routes and event listeners, for the core or for one plugin.
 type Router struct {
-	pool   *pgxpool.Pool
-	id     Identity
-	mux    *http.ServeMux
-	routes []Route
+	*registry
+	plugin string
 }
 
-func NewRouter(pool *pgxpool.Pool, id Identity) *Router {
-	return &Router{pool: pool, id: id, mux: http.NewServeMux()}
+type registry struct {
+	pool      *pgxpool.Pool
+	id        Identity
+	siteLimit *Limiter
+	mux       *http.ServeMux
+	routes    []Route
+	inTx      map[string][]listener
+	later     map[string][]listener
 }
+
+func NewRouter(pool *pgxpool.Pool, id Identity, siteLimit *Limiter) *Router {
+	return &Router{registry: &registry{pool: pool, id: id, siteLimit: siteLimit, mux: http.NewServeMux(),
+		inTx: map[string][]listener{}, later: map[string][]listener{}}}
+}
+
+// ForPlugin returns the router to give to a plugin. Everything registered through it
+// works only in companies that have the plugin switched on.
+func (r *Router) ForPlugin(key string) *Router { return &Router{r.registry, key} }
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.ServeHTTP(w, req) }
 
@@ -95,6 +117,9 @@ func (r *Router) Permissions() []string {
 
 // Public registers a route that needs no login and manages its own transaction.
 func (r *Router) Public(pattern string, do func(*http.Request) (any, error)) {
+	if r.plugin != "" {
+		panic(pattern + ": a plugin cannot have routes without access rules; use scope Site")
+	}
 	r.mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 		out, err := do(req)
 		respond(w, req, http.StatusOK, out, err)
@@ -106,19 +131,30 @@ func (r *Router) Handle(route Route) {
 	name := route.Method + " " + route.Path
 	hasCompany := strings.Contains(route.Path, "{company}")
 	switch {
-	case (route.Permission == "") != (route.Scope == Member || route.Scope == Account):
-		panic(name + ": needs a permission, or scope Member or Account without one")
+	case (route.Permission == "") != (route.Scope == Member || route.Scope == Account || route.Scope == Site):
+		panic(name + ": needs a permission, or scope Member, Account or Site without one")
 	case hasCompany != (route.Scope == Company):
 		panic(name + ": scope Company and {company} in the path go together")
-	case route.Plugin != "" && route.Scope != Company:
-		panic(name + ": a plugin route needs scope Company")
+	case strings.HasPrefix(route.Path, sitePrefix) != (route.Scope == Site):
+		panic(name + ": scope Site and a path under " + sitePrefix + " go together")
+	case route.Scope == Site && (r.plugin == "" || route.Method != http.MethodGet):
+		panic(name + ": only plugins have site routes, and only GET")
+	case r.plugin != "" && route.Scope != Company && route.Scope != Site:
+		panic(name + ": a plugin route needs scope Company or Site")
+	case route.NeedsKey && (route.Scope == Account || route.Method == http.MethodGet):
+		panic(name + ": only writes inside a tenant can need an idempotency key")
 	}
+	route.plugin = r.plugin
 	if route.Status == 0 {
 		route.Status = http.StatusOK
 	}
 	r.routes = append(r.routes, route)
 	r.mux.HandleFunc(name, func(w http.ResponseWriter, req *http.Request) {
-		out, err := r.run(route, req)
+		run := r.run
+		if route.Scope == Site {
+			run = r.runSite
+		}
+		out, err := run(route, req)
 		respond(w, req, route.Status, out, err)
 	})
 }
@@ -131,7 +167,7 @@ func (r *Router) run(route Route, req *http.Request) (out any, err error) {
 		return nil, Unauthorized("log in first")
 	}
 	ctx := req.Context()
-	c := &Ctx{Context: ctx, Request: req}
+	c := &Ctx{Context: ctx, Request: req, router: r.registry}
 	err = db.With(ctx, r.pool, db.Account, accountID, func(tx pgx.Tx) error {
 		c.Tx = tx
 		if c.User, err = r.id.Authenticate(ctx, tx, accountID, secret); err != nil {
@@ -148,23 +184,31 @@ func (r *Router) run(route Route, req *http.Request) (out any, err error) {
 			if err := c.authorize(route); err != nil {
 				return err
 			}
+			if req.Method != http.MethodGet {
+				out, err = c.once(route)
+				return err
+			}
 		}
 		out, err = route.Do(c)
 		return err
 	})
 	if err == nil {
-		for _, fn := range c.after {
-			Background(fn)
-		}
+		c.committed()
 	}
 	return out, err
+}
+
+func (c *Ctx) committed() {
+	for _, fn := range c.after {
+		Background(fn)
+	}
 }
 
 // AfterCommit runs fn in the background once the request's changes are saved.
 func (c *Ctx) AfterCommit(fn func(context.Context)) { c.after = append(c.after, fn) }
 
 // Background runs fn without making the client wait.
-// shortcut: work is lost if the process stops meanwhile, use a job table when that matters.
+// shortcut: work is lost if the process stops meanwhile, use Event.Later when that matters.
 func Background(fn func(context.Context)) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -208,21 +252,28 @@ func (c *Ctx) authorize(route Route) error {
 	var active, pluginOn bool
 	err := c.Tx.QueryRow(c, `
 		SELECT active, EXISTS (SELECT 1 FROM company_plugins p WHERE p.company_id = c.id AND p.plugin = $2)
-		FROM companies c WHERE id = $1`, id, route.Plugin).Scan(&active, &pluginOn)
+		FROM companies c WHERE id = $1`, id, route.plugin).Scan(&active, &pluginOn)
 	if err != nil {
 		return err
 	}
-	if route.Plugin != "" && !pluginOn {
-		return &Error{Status: http.StatusForbidden, Code: "plugin_disabled", Message: "this company has not switched on the plugin " + route.Plugin}
+	if route.plugin != "" && !pluginOn {
+		return &Error{Status: http.StatusForbidden, Code: "plugin_disabled", Message: "this company has not switched on the plugin " + route.plugin}
 	}
 	if !active && route.Method != http.MethodGet && !route.WhenInactive {
 		return Conflict("company_inactive", "this company is inactive and read-only")
 	}
-	return nil
+	return db.EnterCompany(c, c.Tx, id)
 }
 
 // Audit records a change made by the caller, in the same transaction as the change.
+// For a sensitive entity it records which fields changed, but not their values.
 func (c *Ctx) Audit(action, entity, entityID string, before, after any) error {
+	if Sensitive(entity) {
+		var err error
+		if before, after, err = redact(before, after); err != nil {
+			return err
+		}
+	}
 	b, err := jsonOrNil(before)
 	if err != nil {
 		return err
@@ -232,10 +283,38 @@ func (c *Ctx) Audit(action, entity, entityID string, before, after any) error {
 		return err
 	}
 	_, err = c.Tx.Exec(c, `
-		INSERT INTO audit_log (tenant_id, member_id, company_id, action, entity, entity_id, before, after)
-		VALUES ($1, $2, nullif($3, '')::uuid, $4, $5, $6, $7::jsonb, $8::jsonb)`,
-		c.User.TenantID, c.User.MemberID, c.CompanyID, action, entity, entityID, b, a)
+		INSERT INTO audit_log (tenant_id, member_id, company_id, action, entity, entity_id, before, after, actor)
+		VALUES ($1, nullif($2, '')::uuid, nullif($3, '')::uuid, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
+		c.User.TenantID, c.User.MemberID, c.CompanyID, action, entity, entityID, b, a, c.User.Actor)
 	return err
+}
+
+// redact keeps the names of the fields that differ and hides every value.
+func redact(before, after any) (b, a any, err error) {
+	var fields [2]map[string]json.RawMessage
+	for i, v := range []any{before, after} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(raw, &fields[i]); err != nil {
+			return nil, nil, fmt.Errorf("a sensitive audit value must be an object: %w", err)
+		}
+	}
+	var hidden [2]any
+	for i, own := range fields {
+		if own == nil {
+			continue
+		}
+		out := map[string]string{}
+		for name, v := range own {
+			if other, ok := fields[1-i][name]; !ok || string(other) != string(v) {
+				out[name] = "[hidden]"
+			}
+		}
+		hidden[i] = out
+	}
+	return hidden[0], hidden[1], nil
 }
 
 func jsonOrNil(v any) (*string, error) {
@@ -263,11 +342,28 @@ func (c *Ctx) ID() (string, error) {
 	return id, nil
 }
 
+// CheckVersion refuses a change based on an older copy of the record. The client sends
+// the updated_at it has seen in the If-Match header.
+func (c *Ctx) CheckVersion(current time.Time) error {
+	header := c.Request.Header.Get("If-Match")
+	if header == "" {
+		return &Error{Status: http.StatusPreconditionRequired, Code: "version_required", Message: "send the record's updated_at in the If-Match header"}
+	}
+	seen, err := time.Parse(time.RFC3339Nano, strings.Trim(header, `"`))
+	if err != nil {
+		return BadRequest("If-Match must be the record's updated_at")
+	}
+	if !seen.Equal(current) {
+		return Conflict("changed", "someone else changed this record; load it again")
+	}
+	return nil
+}
+
 // Decode reads the request body into v. Fields missing from the body keep their value.
 func (c *Ctx) Decode(v any) error { return Decode(c.Request, v) }
 
 func Decode(req *http.Request, v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, req.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(nil, req.Body, maxBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return BadRequest("invalid JSON body: " + err.Error())

@@ -33,23 +33,17 @@ var (
 	count  int
 )
 
-// Two fake plugins: "extra" needs "base".
-var fakePlugins = []platform.Plugin{
-	{Key: "base", Name: "Base", Register: func(r *api.Router) {
-		r.Handle(api.Route{Method: "GET", Path: "/v1/companies/{company}/base", Permission: "base.read", Scope: api.Company, Plugin: "base",
-			Do: func(*api.Ctx) (any, error) { return "ok", nil }})
-	}},
-	{Key: "extra", Name: "Extra", Requires: []string{"base"}, Register: func(*api.Router) {}},
-}
-
 func TestMain(m *testing.M) {
 	owner, app = dbtest.Open()
+	if _, err := owner.Exec(context.Background(), fakeTables); err != nil {
+		panic(err)
+	}
 	router = server.New(config(1 << 30))
 	os.Exit(m.Run())
 }
 
 func config(loginsPerMin int) platform.Config {
-	return platform.Config{Pool: app, Plugins: fakePlugins, AppURL: "http://app", LoginsPerMin: loginsPerMin,
+	return platform.Config{Pool: app, Plugins: fakePlugins, AppURL: "http://app", LoginsPerMin: loginsPerMin, SitePerMin: loginsPerMin,
 		Mail: func(_ context.Context, m mail.Message) error { mails <- m; return nil }}
 }
 
@@ -78,21 +72,41 @@ type client struct {
 	tenant string
 }
 
-// call sends a request, checks the status and returns the decoded body.
+// call sends a request, checks the status and returns the decoded body. Before a PATCH
+// it reads the record, as a real client does, to send the version it is changing.
 func (c client) call(status int, method, path string, body any) obj {
 	c.t.Helper()
-	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("X-Tenant-ID", c.tenant)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	header := map[string]string{}
+	if method == "PATCH" {
+		var seen obj
+		json.Unmarshal(c.send("GET", path, nil, nil).Body.Bytes(), &seen)
+		header["If-Match"], _ = seen["updated_at"].(string)
+	}
+	return c.callWith(header, status, method, path, body)
+}
+
+func (c client) callWith(header map[string]string, status int, method, path string, body any) obj {
+	c.t.Helper()
+	w := c.send(method, path, header, body)
 	if w.Code != status {
 		c.t.Fatalf("%s %s: want %d, got %d %s", method, path, status, w.Code, w.Body)
 	}
 	var out obj
 	json.Unmarshal(w.Body.Bytes(), &out)
 	return out
+}
+
+func (c client) send(method, path string, header map[string]string, body any) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("X-Tenant-ID", c.tenant)
+	for name, value := range header {
+		req.Header.Set(name, value)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }
 
 func (c client) wantError(status int, code, method, path string, body any) {
@@ -186,6 +200,9 @@ func assign(roleID, company string) obj {
 func TestEveryRouteNeedsALogin(t *testing.T) {
 	for _, token := range []string{"", "x.y", "00000000-0000-0000-0000-000000000000.secret"} {
 		for _, r := range router.Routes() {
+			if r.Scope == api.Site {
+				continue
+			}
 			client{t, token, "00000000-0000-0000-0000-000000000000"}.wantError(401, "unauthorized", r.Method, r.Path, nil)
 		}
 	}
@@ -553,7 +570,8 @@ func TestUnclearRoutesPanic(t *testing.T) {
 	for _, r := range []api.Route{
 		{Method: "GET", Path: "/a"},
 		{Method: "GET", Path: "/b/{company}", Permission: "x.read"},
-		{Method: "GET", Path: "/c", Permission: "x.read", Plugin: "base"},
+		{Method: "GET", Path: "/v1/sites/{domain}/x", Scope: api.Site}, // not from a plugin
+		{Method: "POST", Path: "/d", Scope: api.Account, NeedsKey: true},
 	} {
 		func() {
 			defer func() {
@@ -561,7 +579,26 @@ func TestUnclearRoutesPanic(t *testing.T) {
 					t.Errorf("%s was accepted", r.Path)
 				}
 			}()
-			api.NewRouter(nil, nil).Handle(r)
+			api.NewRouter(nil, nil, nil).Handle(r)
+		}()
+	}
+}
+
+func TestUnclearPluginRoutesPanic(t *testing.T) {
+	for _, register := range []func(*api.Router){
+		func(r *api.Router) { r.Public("GET /x", nil) },
+		func(r *api.Router) { r.Handle(api.Route{Method: "GET", Path: "/c", Permission: "x.read"}) },
+		func(r *api.Router) {
+			r.Handle(api.Route{Method: "POST", Path: "/v1/sites/{domain}/x", Scope: api.Site})
+		},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("an unclear plugin route was accepted")
+				}
+			}()
+			register(api.NewRouter(nil, nil, nil).ForPlugin("x"))
 		}()
 	}
 }

@@ -19,7 +19,8 @@ type Config struct {
 	Plugins        []Plugin // a plugin comes after the ones it requires
 	Mail           mail.Sender
 	AppURL         string // where links in emails point
-	LoginsPerMin   int    // per client address, for all routes without a login
+	LoginsPerMin   int    // per client address, for the login and password routes
+	SitePerMin     int    // per client address, for the tenants' public websites
 	ClientIPHeader string // see api.NewLimiter
 }
 
@@ -48,7 +49,8 @@ var tenants = &crud.Store[Tenant, TenantInput, *TenantInput]{Entity: "tenant", T
 
 type auditEntry struct {
 	ID        int64           `json:"id" db:"id"`
-	MemberID  string          `json:"member_id" db:"member_id"`
+	Actor     string          `json:"actor" db:"actor"`
+	MemberID  *string         `json:"member_id" db:"member_id"` // only for the actor "member"
 	CompanyID *string         `json:"company_id" db:"company_id"`
 	Action    string          `json:"action" db:"action"`
 	Entity    string          `json:"entity" db:"entity"`
@@ -65,7 +67,7 @@ func (*readOnly) Validate() error { return nil }
 
 var auditLog = &crud.Store[auditEntry, readOnly, *readOnly]{
 	Entity: "audit", Table: "audit_log", Order: "id DESC",
-	Filters: []string{"entity", "entity_id", "member_id", "company_id", "action"},
+	Filters: []string{"entity", "entity_id", "member_id", "company_id", "action", "actor"},
 }
 
 func Register(r *api.Router, config Config) {

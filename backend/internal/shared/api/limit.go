@@ -25,11 +25,18 @@ func NewLimiter(perMinute int, clientIPHeader string) *Limiter {
 // Wrap refuses requests over the limit before do runs.
 func (l *Limiter) Wrap(do func(*http.Request) (any, error)) func(*http.Request) (any, error) {
 	return func(r *http.Request) (any, error) {
-		if !l.allow(l.client(r)) {
-			return nil, &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a minute"}
+		if err := l.check(r); err != nil {
+			return nil, err
 		}
 		return do(r)
 	}
+}
+
+func (l *Limiter) check(r *http.Request) error {
+	if !l.allow(l.client(r)) {
+		return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a minute"}
+	}
+	return nil
 }
 
 func (l *Limiter) allow(client string) bool {
