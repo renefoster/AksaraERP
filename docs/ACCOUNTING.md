@@ -45,16 +45,32 @@ The database itself enforces balance, the closed period, "never changed or delet
 - Reopening is a separate permission from closing, and both are in the audit log.
 - **Do not post a year-end closing journal.** The balance sheet adds the profit of earlier years by itself and shows this year's profit separately. The first month of the fiscal year is a setting per company.
 
+## Recurring journals
+
+- A template with a start date and "every 1 to 12 months". On each date the worker makes a **draft**, shortly after midnight in Jakarta; a person checks and posts it. One that starts today makes its first draft the next night.
+- Dates count from the start date, so a journal of the 31st falls on the last day of shorter months.
+- Days on which the server was down are caught up, and so are the dates missed while a recurring journal was switched off; delete the drafts you do not need. A start more than a year ago is refused.
+- The start date and the interval cannot change; make another one instead.
+
+## Budgets
+
+- One amount per income or cost account, month and, optionally, cost center. Amounts are positive on the normal side of the account. Zero removes the amount.
+- The budget report compares them with the books. Without a cost center it adds up all cost centers and the company-wide budget, so do not budget the same cost in both.
+
 ## Reports
 
 Trial balance, general ledger, profit and loss (also per branch or cost center), balance sheet, cash flow (indirect method), changes in equity. The balance sheet and cash flow check themselves and fail instead of showing wrong totals.
+
+- **Comparative column:** profit and loss, balance sheet and cash flow can show a second period next to the first.
+- **Excel:** every report can be downloaded as an Excel file, with Indonesian labels. Amounts are numbers, and text is never read as a formula.
 
 Cash flow classifies whole accounts, not single journals. Buying an asset on credit, for example, still appears as investing with the payable under operating, and needs a correction by the accountant.
 
 ## Not built yet
 
 - With payments: bank reconciliation, receivables and payables per customer and supplier with ageing, revaluation of foreign currency
-- Recurring journals, budgets, comparative columns, export to Excel and PDF
+- Export to PDF: with the UI, which decides the layout
+- Comparative column for the trial balance, general ledger and changes in equity
 - Taxes (PPN, PPh, e-Faktur): Tax module
 - Consolidation of several companies
 - Stored balances: reports add up all lines; add monthly totals when that becomes slow

@@ -88,6 +88,8 @@ All under `/companies/{company}/accounting`, needs the plugin `accounting`, whic
 - `PUT /roles/{role}` with `account_id`: `ledger_account.update`
 - `/cost-centers`: the five standard operations with `cost_center.*`. Fields `code`, `name`, `active`.
 - `/journal-drafts`: the five standard operations with `journal_draft.*`. Fields `date`, `description`, `lines`.
+- `/recurring-journals`: the five standard operations with `recurring_journal.*`. Fields `description`, `lines`, `start_date`, `every_months`, `end_date`, `active`. Makes drafts; `made` and `next_date` show the progress.
+- `GET /budgets` with `from`, `to` (months such as `2026-01`): `budget.read`. `PUT /budgets`: `budget.update`, body `{"data": [{"account_id", "cost_center_id", "month", "amount"}]}`. Saves the given amounts and leaves the others; zero removes one.
 - `POST /journal-drafts/{id}/post`: `journal.post`, needs an Idempotency-Key. Returns the journal; the draft is gone.
 - `GET /journals`, `GET /journals/{id}`: `journal.read`. Filters: `q`, `from`, `to`, `source`, `source_id`. Only a single journal has `lines`.
 - `POST /journals` with `date`, `description`, `lines`: `journal.post`, needs an Idempotency-Key
@@ -101,6 +103,9 @@ All under `/companies/{company}/accounting`, needs the plugin `accounting`, whic
   - `GET /reports/general-ledger` with `account_id`, `from`, `to`, `limit`, `offset`
   - `GET /reports/profit-loss` with `from`, `to`, and optionally `branch_id`, `cost_center_id`
   - `GET /reports/balance-sheet` with `date`
+  - `GET /reports/budget` with `from`, `to` (months), and optionally `cost_center_id`
+  - Comparative column: `compare_from` and `compare_to` for profit-loss and cash-flow, `compare_date` for balance-sheet. Rows then have `previous`, sections `previous_total`, and `previous` holds the totals.
+  - `format=xlsx` on any report returns an Excel file
 - Conflicts (409): `period_closed`, `other_source`, `already_reversed`, `is_reversal`, `wrong_category`, `has_role`, `account_unusable`
 
 ## Audit log

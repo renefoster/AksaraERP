@@ -24,7 +24,7 @@ const (
 	Email      Context = "app.email"       // the account with this email, for login and invitations
 	Domain     Context = "app.domain"      // the website on this domain
 	Site       Context = "app.site"        // what one tenant's website has published, see ARCHITECTURE.md
-	Worker     Context = "app.worker"      // "on": the event queue and old idempotency keys of all tenants
+	Worker     Context = "app.worker"      // "on": the event queue, old idempotency keys, and which companies use a plugin, of all tenants
 	tenantSlug Context = "app.tenant_slug" // the tenant with this slug
 )
 

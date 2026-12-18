@@ -66,6 +66,8 @@ Modules work together through `api.Event` (`internal/shared/api/events.go`):
 
 - **InTx** listeners run in the publisher's transaction. If one fails, everything is undone. Use it for postings.
 - **Later** listeners run in the worker after the commit, from the `event_queue` table, and again until they succeed (after 1 minute, then up to 1 hour apart). Database changes happen exactly once; email or calls to other systems can happen twice, so they need their own protection.
+- **`api.Daily`** is a core event for daily work such as recurring journals and reminders. It comes once a day, after midnight in Jakarta, to every active company that has the module switched on. Listeners must handle everything due up to that day: days without a running server are skipped, and a new day replaces one that is still waiting.
+- The worker may read the queue, old idempotency keys and which companies use a module, of all tenants. For everything else it enters the tenant and company of the event.
 - While a plugin is off, new events skip it and events already queued for it wait.
 - Payloads hold ids, never private data.
 

@@ -48,6 +48,39 @@ func (e Event[T]) Later(r *Router, fn func(*Ctx, T) error) {
 	}})
 }
 
+// Daily arrives once a day, after midnight in Jakarta, for every active company. Listen
+// with Later. The payload is the day as YYYY-MM-DD. Do everything that is due up to that
+// day, because a day is skipped when no server was running.
+// shortcut: one time zone for all companies, add one per company when they work abroad.
+var Daily = Event[string]{Name: "core.daily"}
+
+var jakarta = time.FixedZone("WIB", 7*60*60)
+
+// QueueDaily queues the Daily event of a day, once, however often it is called.
+func (r *Router) QueueDaily(ctx context.Context, day string) error {
+	return db.With(ctx, r.pool, db.Worker, "on", func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO daily_runs (day) VALUES ($1::date) ON CONFLICT DO NOTHING`, day)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		// The new day covers older ones, so they do not pile up for a suspended tenant.
+		if _, err := tx.Exec(ctx, `DELETE FROM event_queue WHERE event = $1`, Daily.Name); err != nil {
+			return err
+		}
+		for _, l := range r.later[Daily.Name] {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO event_queue (tenant_id, company_id, event, plugin, payload)
+				SELECT c.tenant_id, c.id, $1, $2, to_json($3::text) FROM companies c
+				WHERE c.active AND ($2 = '' OR EXISTS (SELECT 1 FROM company_plugins p WHERE p.company_id = c.id AND p.plugin = $2))`,
+				Daily.Name, l.plugin, day)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Publish runs the InTx listeners and queues the Later ones, all in the current transaction.
 func (e Event[T]) Publish(c *Ctx, payload T) error { return c.publish(e.Name, payload) }
 
@@ -106,7 +139,15 @@ const (
 // Work delivers queued events until ctx ends. Several processes can run it at once.
 func (r *Router) Work(ctx context.Context) {
 	var cleaned time.Time
+	var queued string
 	for ctx.Err() == nil {
+		if day := time.Now().In(jakarta).Format(time.DateOnly); day != queued {
+			if err := r.QueueDaily(ctx, day); err == nil {
+				queued = day
+			} else if ctx.Err() == nil {
+				slog.Error("queue the daily events", "error", err)
+			}
+		}
 		if time.Since(cleaned) > time.Hour {
 			cleaned = time.Now()
 			err := db.With(ctx, r.pool, db.Worker, "on", func(tx pgx.Tx) error {

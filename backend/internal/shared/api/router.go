@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -398,6 +399,12 @@ func ParseID(s string) (string, bool) {
 	return id.String(), true
 }
 
+// File is an answer that is a download instead of JSON. Only for GET routes.
+type File struct {
+	Name, Type string
+	Body       []byte
+}
+
 func respond(w http.ResponseWriter, req *http.Request, status int, out any, err error) {
 	if err != nil {
 		e := toError(err)
@@ -408,6 +415,13 @@ func respond(w http.ResponseWriter, req *http.Request, status int, out any, err 
 		status, out = e.Status, map[string]any{"error": e}
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if file, ok := out.(File); ok {
+		w.Header().Set("Content-Type", file.Type)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": file.Name}))
+		w.WriteHeader(status)
+		w.Write(file.Body)
+		return
+	}
 	if out == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
