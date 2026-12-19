@@ -7,7 +7,7 @@
 
 Multi-tenant ERP: Go backend, PostgreSQL. API only. [Design](docs/ARCHITECTURE.md), [API](docs/API.md), [accounting](docs/ACCOUNTING.md), [tech stack](docs/TECH-STACK.md).
 
-Needs Go 1.27+, Podman and podman-compose.
+Needs Go 1.27.5 or newer (`backend/go.mod` pins `go 1.27.5`; an older Go tries to download that toolchain and fails offline), Podman and podman-compose.
 
 ```sh
 podman-compose up -d            # PostgreSQL on 127.0.0.1:5435
