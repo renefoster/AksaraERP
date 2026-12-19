@@ -3,7 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
+
 	"crypto/sha1"
 	"crypto/subtle"
 	"encoding/base32"
@@ -161,7 +161,9 @@ func startMFA(c *api.Ctx) (any, error) {
 		return nil, err
 	}
 	key := make([]byte, sha1.Size)
-	rand.Read(key)
+	if err := readRandom(key); err != nil {
+		return nil, fmt.Errorf("generate MFA secret: %w", err)
+	}
 	sealed, err := secret.Seal(key, "account_mfa:"+c.User.AccountID)
 	if err != nil {
 		return nil, err

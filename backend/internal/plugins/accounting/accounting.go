@@ -278,9 +278,9 @@ func closePeriod(c *api.Ctx) (any, error) {
 	}
 	return changeSettings(c, "close", func(s *settings) error {
 		f := api.Fields{}
-		until, ok := ledger.ParseDate(in.Until)
-		// A day of slack, because the company can be ahead of UTC.
-		f.Check(ok && until.Before(time.Now().Add(24*time.Hour)), "until", "must be a date that is not in the future")
+		_, ok := ledger.ParseDate(in.Until)
+		today := time.Now().In(time.FixedZone("WIB", 7*60*60)).Format(time.DateOnly)
+		f.Check(ok && in.Until <= today, "until", "must be a date that is not in the future")
 		if err := f.Err(); err != nil {
 			return err
 		}

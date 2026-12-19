@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -174,6 +175,8 @@ func TestClosingThePeriod(t *testing.T) {
 	b := newBooks(t)
 	old := b.send(201, "/journals", b.entry("2026-01-31", "1111 10", "3101 -10"))["id"].(string)
 	b.wantError(422, "invalid", "POST", b.path+"/close", obj{"until": "2999-01-01"})
+	tomorrow := time.Now().In(time.FixedZone("WIB", 7*60*60)).AddDate(0, 0, 1).Format(time.DateOnly)
+	b.wantError(422, "invalid", "POST", b.path+"/close", obj{"until": tomorrow})
 	b.call(200, "POST", b.path+"/close", obj{"until": "2026-01-31"})
 	b.refuse(409, "period_closed", "/journals", b.entry("2026-01-31", "1111 10", "3101 -10"))
 	b.refuse(409, "period_closed", "/journals/"+old+"/reverse", obj{"date": "2026-01-31"})

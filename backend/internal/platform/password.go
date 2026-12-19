@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"runtime"
 
 	"golang.org/x/crypto/argon2"
@@ -24,6 +25,12 @@ var b64 = base64.RawStdEncoding
 
 // hashing limits parallel hashes, so a flood of logins cannot exhaust memory or the connection pool.
 var hashing = make(chan struct{}, max(2, runtime.NumCPU()/2))
+var randomReader io.Reader = rand.Reader
+
+func readRandom(dst []byte) error {
+	_, err := io.ReadFull(randomReader, dst)
+	return err
+}
 
 func acquireHashing(ctx context.Context) (release func(), err error) {
 	select {
@@ -34,12 +41,14 @@ func acquireHashing(ctx context.Context) (release func(), err error) {
 	}
 }
 
-func hashPassword(password string) string {
+func hashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
-	rand.Read(salt)
+	if err := readRandom(salt); err != nil {
+		return "", fmt.Errorf("generate password salt: %w", err)
+	}
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, 32)
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
-		b64.EncodeToString(salt), b64.EncodeToString(key))
+		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
 func verifyPassword(password, hash string) bool {
@@ -66,4 +75,12 @@ func checkPassword(f api.Fields, field, password string) {
 }
 
 // dummyHash makes a login for an unknown user take as long as a real one.
-var dummyHash = hashPassword("no such user")
+var dummyHash = mustHashPassword("no such user")
+
+func mustHashPassword(password string) string {
+	hash, err := hashPassword(password)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}
