@@ -67,7 +67,10 @@ func (m *module) invite(c *api.Ctx) (any, error) {
 	if _, err := c.Tx.Exec(c, `DELETE FROM invitations WHERE email = $1`, in.Email); err != nil {
 		return nil, err
 	}
-	token, hash := newToken(c.User.TenantID)
+	token, hash, err := newToken(c.User.TenantID)
+	if err != nil {
+		return nil, err
+	}
 	inv, err := invitations.Create(c, in, map[string]any{
 		"token_hash": hash, "invited_by": c.User.MemberID, "expires_at": time.Now().Add(invitationLife)})
 	if err != nil {
@@ -126,8 +129,12 @@ func (m *module) acceptInvitation(r *http.Request) (any, error) {
 			if err := f.Err(); err != nil {
 				return err
 			}
+			passwordHash, hashErr := hashPassword(in.Password)
+			if hashErr != nil {
+				return hashErr
+			}
 			err = tx.QueryRow(ctx, `INSERT INTO accounts (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id::text`,
-				email, name, hashPassword(in.Password)).Scan(&accountID)
+				email, name, passwordHash).Scan(&accountID)
 		}
 		if err != nil {
 			return err

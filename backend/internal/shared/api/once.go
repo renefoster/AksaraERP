@@ -40,6 +40,13 @@ func (c *Ctx) once(route Route) (any, error) {
 		return nil, err
 	}
 	place := "idempotency_keys:" + c.User.TenantID + ":" + c.User.MemberID + ":" + key
+	namespace := c.User.TenantID + ":" + c.User.MemberID + ":" + key
+
+	// Serialize repeats of the same key. The first request holds this lock through
+	// commit, so a concurrent caller reads the saved answer instead of a blank row.
+	if _, err := c.Tx.Exec(c, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, namespace); err != nil {
+		return nil, err
+	}
 
 	// Waits while another request with this key is still running.
 	tag, err := c.Tx.Exec(c, `

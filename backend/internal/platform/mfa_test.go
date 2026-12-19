@@ -1,9 +1,32 @@
 package platform
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("entropy unavailable")
+}
+
+func TestRandomFailureIsReturned(t *testing.T) {
+	old := randomReader
+	randomReader = failingReader{}
+	t.Cleanup(func() { randomReader = old })
+
+	if _, err := hashPassword("password"); err == nil {
+		t.Fatal("password hashing ignored random source failure")
+	}
+	if _, _, err := newToken("account"); err == nil {
+		t.Fatal("token generation ignored random source failure")
+	}
+	if err := readRandom(make([]byte, 32)); err == nil {
+		t.Fatal("random reader ignored failure")
+	}
+}
 
 // The test values of RFC 6238, appendix B, for SHA-1. Our codes are their last six digits.
 func TestCodesFollowTheStandard(t *testing.T) {

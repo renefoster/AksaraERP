@@ -2,10 +2,10 @@ package platform
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/mail"
@@ -65,11 +65,13 @@ func (identity) EnterTenant(ctx context.Context, tx pgx.Tx, p *api.Principal, te
 }
 
 // newToken returns "<id>.<secret>" for the client and the hash to store.
-func newToken(id string) (token string, hash []byte) {
+func newToken(id string) (token string, hash []byte, err error) {
 	raw := make([]byte, 32)
-	rand.Read(raw)
+	if err := readRandom(raw); err != nil {
+		return "", nil, fmt.Errorf("generate token: %w", err)
+	}
 	secret := base64.RawURLEncoding.EncodeToString(raw)
-	return id + "." + secret, hashSecret(secret)
+	return id + "." + secret, hashSecret(secret), nil
 }
 
 func hashSecret(secret string) []byte {
@@ -136,7 +138,10 @@ func (m *module) login(r *http.Request) (any, error) {
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
 			return err
 		}
-		token, tokenHash := newToken(id)
+		token, tokenHash, err := newToken(id)
+		if err != nil {
+			return err
+		}
 		out = &session{Token: token, ExpiresAt: time.Now().Add(sessionLife)}
 		_, err = tx.Exec(ctx, `INSERT INTO sessions (account_id, token_hash, expires_at, mfa) VALUES ($1, $2, $3, $4)`,
 			id, tokenHash, out.ExpiresAt, mfa)
@@ -241,8 +246,12 @@ func changeOwnPassword(c *api.Ctx) (any, error) {
 // setPassword also ends every session except keepSession and voids open reset links. It lifts
 // a lockout, except with two-factor login: whoever reads the email could then try codes forever.
 func setPassword(ctx context.Context, tx pgx.Tx, accountID, password, keepSession string) error {
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
 	b := &pgx.Batch{}
-	b.Queue(`UPDATE accounts SET password_hash = $2, updated_at = now() WHERE id = $1`, accountID, hashPassword(password))
+	b.Queue(`UPDATE accounts SET password_hash = $2, updated_at = now() WHERE id = $1`, accountID, hash)
 	b.Queue(`UPDATE accounts SET failed_logins = 0, locked_until = NULL
 		WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM account_mfa WHERE account_id = $1 AND confirmed)`, accountID)
 	b.Queue(`DELETE FROM sessions WHERE account_id = $1 AND id::text <> $2`, accountID, keepSession)
@@ -281,7 +290,10 @@ func (m *module) forgotPassword(r *http.Request) (any, error) {
 			return err
 		}
 		var hash []byte
-		token, hash = newToken(id)
+		token, hash, err = newToken(id)
+		if err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO password_resets (account_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
 			id, hash, time.Now().Add(resetLife))
 		return err

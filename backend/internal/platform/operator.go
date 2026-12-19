@@ -44,8 +44,12 @@ func Provision(ctx context.Context, owner *pgxpool.Pool, catalogue []Plugin, in 
 		err := tx.QueryRow(ctx, `SELECT id::text FROM accounts WHERE email = $1`, email).Scan(&accountID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			password = in.Password
+			passwordHash, hashErr := hashPassword(password)
+			if hashErr != nil {
+				return hashErr
+			}
 			err = tx.QueryRow(ctx, `INSERT INTO accounts (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id::text`,
-				email, name, hashPassword(password)).Scan(&accountID)
+				email, name, passwordHash).Scan(&accountID)
 		}
 		if err != nil {
 			return err
