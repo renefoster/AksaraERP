@@ -20,3 +20,10 @@ go test ./...                   # wipes and rebuilds the erp_test database
 go run ./cmd/erp create-tenant -slug demo -name Demo -owner-email you@example.com -owner-name You
 go run ./cmd/erp serve          # http://127.0.0.1:8080/healthz
 ```
+
+## CI
+
+GitHub Actions runs on every pull request and branch push. It uses the Go
+version pinned in `backend/go.mod`, caches modules, and runs `go build ./...`,
+`go vet ./...`, and `go test ./...` against PostgreSQL 16 initialized with
+`backend/dev/init.sql`. The `backend` check is required on `main`.
