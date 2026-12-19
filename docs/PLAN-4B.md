@@ -45,7 +45,7 @@
 
 ## Progress
 
-- [ ] 1 migration
+- [x] 1 migration
 - [ ] 2 CRUD
 - [ ] 3 own/team access
 - [ ] 4 contracts
