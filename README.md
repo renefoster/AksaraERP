@@ -27,3 +27,9 @@ GitHub Actions runs on every pull request and branch push. It uses the Go
 version pinned in `backend/go.mod`, caches modules, and runs `go build ./...`,
 `go vet ./...`, and `go test ./...` against PostgreSQL 16 initialized with
 `backend/dev/init.sql`. The `backend` check is required on `main`.
+
+## Maintaining with AI
+
+For repository conventions, implementation patterns, verification commands and
+safe change boundaries, read [AGENTS.md](AGENTS.md) and
+[docs/AI-MAINTENANCE.md](docs/AI-MAINTENANCE.md).
