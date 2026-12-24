@@ -32,5 +32,5 @@ Then read the feature-specific contract:
 2. Follow existing `crud.Store`, `api.Route`, migration and test patterns.
 3. Update `docs/API.md` when an endpoint contract changes.
 4. Update architecture or accounting docs when a domain rule changes.
-5. Run `go build ./...`, `go vet ./...`, and `go test ./...` from `backend/`.
+5. Run `go build ./...`, `go vet ./...`, and `go test -race ./...` from `backend/`.
 6. Do not commit secrets, generated database data or local environment files.

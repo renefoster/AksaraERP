@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,6 +237,11 @@ func (c *Ctx) AfterCommit(fn func(context.Context)) { c.after = append(c.after, 
 // shortcut: work is lost if the process stops meanwhile, use Event.Later when that matters.
 func Background(fn func(context.Context)) {
 	go func() {
+		defer func() {
+			if p := recover(); p != nil { // one bad job must not stop the server
+				slog.Error("background job panicked", "panic", p, "stack", string(debug.Stack()))
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		fn(ctx)
