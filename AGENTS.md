@@ -28,6 +28,9 @@ Then read the feature-specific contract:
 
 ## Working rules
 
+Only the owner (renefoster) merges pull requests: open one with the template and wait,
+even when it is approved and CI is green. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 1. Make the smallest complete change.
 2. Follow existing `crud.Store`, `api.Route`, migration and test patterns.
 3. Update `docs/API.md` when an endpoint contract changes.
