@@ -179,7 +179,7 @@ func TestEnterReplacesTheContext(t *testing.T) {
 	var account string
 	email := strings.ToLower(rand.Text()) + "@example.com"
 	err := db.With(ctx, app, db.Email, email, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO accounts (email, name, password_hash) VALUES ($1, 'X', '-') RETURNING id::text`, email).Scan(&account)
+		return tx.QueryRow(ctx, `INSERT INTO accounts (email, name) VALUES ($1, 'X') RETURNING id::text`, email).Scan(&account)
 	})
 	if err != nil {
 		t.Fatal(err)

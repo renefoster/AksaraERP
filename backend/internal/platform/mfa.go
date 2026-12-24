@@ -63,7 +63,7 @@ var (
 func checkLogin(ctx context.Context, tx pgx.Tx, accountID, password, code string) (mfa bool, err error) {
 	var hash string
 	var locked bool
-	err = tx.QueryRow(ctx, `SELECT password_hash, coalesce(locked_until > now(), false) FROM accounts WHERE id = $1 FOR UPDATE`,
+	err = tx.QueryRow(ctx, `SELECT password_hash, coalesce(locked_until > now(), false) FROM account_passwords WHERE account_id = $1 FOR UPDATE`,
 		accountID).Scan(&hash, &locked)
 	if err != nil {
 		return false, err
@@ -95,16 +95,16 @@ func checkLogin(ctx context.Context, tx pgx.Tx, accountID, password, code string
 		}
 		return false, errWrongLogin
 	}
-	_, err = tx.Exec(ctx, `UPDATE accounts SET failed_logins = 0, locked_until = NULL WHERE id = $1`, accountID)
+	_, err = tx.Exec(ctx, `UPDATE account_passwords SET failed_logins = 0, locked_until = NULL WHERE account_id = $1`, accountID)
 	return mfa, err
 }
 
 func countFailure(ctx context.Context, tx pgx.Tx, accountID string) error {
 	_, err := tx.Exec(ctx, `
-		UPDATE accounts SET
+		UPDATE account_passwords SET
 			failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END,
 			locked_until  = CASE WHEN failed_logins + 1 >= $2 THEN now() + make_interval(mins => $3) END
-		WHERE id = $1`, accountID, maxLoginFails, lockoutMinutes)
+		WHERE account_id = $1`, accountID, maxLoginFails, lockoutMinutes)
 	return err
 }
 
@@ -198,7 +198,7 @@ func confirmMFA(c *api.Ctx) (any, error) {
 		return nil, api.Conflict("mfa_not_started", "start two-factor login first")
 	}
 	var locked bool
-	err = c.Tx.QueryRow(c, `SELECT coalesce(locked_until > now(), false) FROM accounts WHERE id = $1`, c.User.AccountID).Scan(&locked)
+	err = c.Tx.QueryRow(c, `SELECT coalesce(locked_until > now(), false) FROM account_passwords WHERE account_id = $1`, c.User.AccountID).Scan(&locked)
 	if err != nil {
 		return nil, err
 	}

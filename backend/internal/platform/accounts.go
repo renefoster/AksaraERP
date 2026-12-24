@@ -233,7 +233,7 @@ func changeOwnPassword(c *api.Ctx) (any, error) {
 	}
 	defer release()
 	var hash string
-	if err := c.Tx.QueryRow(c, `SELECT password_hash FROM accounts WHERE id = $1`, c.User.AccountID).Scan(&hash); err != nil {
+	if err := c.Tx.QueryRow(c, `SELECT password_hash FROM account_passwords WHERE account_id = $1`, c.User.AccountID).Scan(&hash); err != nil {
 		return nil, err
 	}
 	f.Check(verifyPassword(in.Current, hash), "current_password", "is wrong")
@@ -251,9 +251,10 @@ func setPassword(ctx context.Context, tx pgx.Tx, accountID, password, keepSessio
 		return err
 	}
 	b := &pgx.Batch{}
-	b.Queue(`UPDATE accounts SET password_hash = $2, updated_at = now() WHERE id = $1`, accountID, hash)
-	b.Queue(`UPDATE accounts SET failed_logins = 0, locked_until = NULL
-		WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM account_mfa WHERE account_id = $1 AND confirmed)`, accountID)
+	b.Queue(`UPDATE accounts SET updated_at = now() WHERE id = $1`, accountID)
+	b.Queue(`UPDATE account_passwords SET password_hash = $2 WHERE account_id = $1`, accountID, hash)
+	b.Queue(`UPDATE account_passwords SET failed_logins = 0, locked_until = NULL
+		WHERE account_id = $1 AND NOT EXISTS (SELECT 1 FROM account_mfa WHERE account_id = $1 AND confirmed)`, accountID)
 	b.Queue(`DELETE FROM sessions WHERE account_id = $1 AND id::text <> $2`, accountID, keepSession)
 	b.Queue(`DELETE FROM password_resets WHERE account_id = $1`, accountID)
 	return tx.SendBatch(ctx, b).Close()

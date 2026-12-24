@@ -133,8 +133,7 @@ func (m *module) acceptInvitation(r *http.Request) (any, error) {
 			if hashErr != nil {
 				return hashErr
 			}
-			err = tx.QueryRow(ctx, `INSERT INTO accounts (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id::text`,
-				email, name, passwordHash).Scan(&accountID)
+			accountID, err = createAccount(ctx, tx, email, name, passwordHash)
 		}
 		if err != nil {
 			return err
