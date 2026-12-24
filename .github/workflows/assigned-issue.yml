@@ -1,0 +1,37 @@
+name: Assigned issue
+
+# Fails when a pull request does not close an issue that is assigned to its author.
+# pull_request_target runs this file from main, so a pull request cannot change its own
+# check. Never check out or run code from the pull request here.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  issues: read
+
+jobs:
+  assigned-issue:
+    name: assigned-issue
+    if: github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the linked issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          issues=$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' <<< "$BODY" | grep -oE '[0-9]+$' | sort -un || true)
+          if [ -z "$issues" ]; then
+            echo "::error::Link the issue in the description with 'Closes #n'."
+            exit 1
+          fi
+          for n in $issues; do
+            if ! gh api "repos/$REPO/issues/$n" --jq '.assignees[].login' | grep -qxF "$AUTHOR"; then
+              echo "::error::Issue #$n is not assigned to $AUTHOR. Ask the owner to assign it, then run this check again."
+              exit 1
+            fi
+          done
+          echo "Every linked issue is assigned to $AUTHOR."
