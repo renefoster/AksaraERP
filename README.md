@@ -7,7 +7,7 @@
 
 Multi-tenant ERP: Go backend, PostgreSQL. API only. [Design](docs/ARCHITECTURE.md), [API](docs/API.md), [accounting](docs/ACCOUNTING.md), [tech stack](docs/TECH-STACK.md).
 
-Needs Go 1.27+, Podman and podman-compose.
+Needs Go 1.27.5 or newer (`backend/go.mod` pins `go 1.27.5`; an older Go tries to download that toolchain and fails offline), Podman and podman-compose.
 
 ```sh
 podman-compose up -d            # PostgreSQL on 127.0.0.1:5435
@@ -20,3 +20,16 @@ go test ./...                   # wipes and rebuilds the erp_test database
 go run ./cmd/erp create-tenant -slug demo -name Demo -owner-email you@example.com -owner-name You
 go run ./cmd/erp serve          # http://127.0.0.1:8080/healthz
 ```
+
+## CI
+
+GitHub Actions runs on every pull request and branch push. It uses the Go
+version pinned in `backend/go.mod`, caches modules, and runs `go build ./...`,
+`go vet ./...`, and `go test ./...` against PostgreSQL 16 initialized with
+`backend/dev/init.sql`. The `backend` check is required on `main`.
+
+## Maintaining with AI
+
+For repository conventions, implementation patterns, verification commands and
+safe change boundaries, read [AGENTS.md](AGENTS.md) and
+[docs/AI-MAINTENANCE.md](docs/AI-MAINTENANCE.md).
