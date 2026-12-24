@@ -31,6 +31,10 @@ version pinned in `backend/go.mod`, caches modules, and runs `go build ./...`,
 `go vet ./...`, and `go test -race ./...` against PostgreSQL 16 initialized with
 `backend/dev/init.sql`, then `govulncheck`. The `backend` check is required on `main`.
 
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Only the owner merges pull requests.
+
 ## Maintaining with AI
 
 For repository conventions, implementation patterns, verification commands and
