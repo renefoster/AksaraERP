@@ -65,8 +65,10 @@ Plugins must not import another plugin package. Shared behavior belongs in core.
 - Include composite tenant/company foreign keys where the table references
   tenant or company data.
 - Add indexes for tenant and company isolation columns.
-- Update `TestEveryTableIsIsolated` automatically receives new tables.
-- Add explicit tests for cross-tenant and cross-company writes.
+- `TestEveryTableIsIsolated` automatically receives new tables.
+- Add the table to `fixtures` in `internal/db/isolation_test.go`; the test fails until
+  you do, and then checks reads and writes from every other tenant, company and account.
+- Never put secrets in `accounts`: colleagues may read it. See `docs/RLS-AUDIT.md`.
 
 ## Change checklist
 

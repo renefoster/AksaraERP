@@ -9,6 +9,7 @@ import (
 	"io"
 	"runtime"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
 
 	"erp/internal/shared/api"
@@ -83,4 +84,15 @@ func mustHashPassword(password string) string {
 		panic(err)
 	}
 	return hash
+}
+
+// createAccount adds an account and its password. tx must be in the context of the email.
+// The password lives in its own table because colleagues may read accounts.
+func createAccount(ctx context.Context, tx pgx.Tx, email, name, passwordHash string) (id string, err error) {
+	err = tx.QueryRow(ctx, `INSERT INTO accounts (email, name) VALUES ($1, $2) RETURNING id::text`, email, name).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO account_passwords (account_id, password_hash) VALUES ($1, $2)`, id, passwordHash)
+	return id, err
 }

@@ -60,7 +60,7 @@ func TestTwoFactorLogin(t *testing.T) {
 	}
 	id := tn.call(200, "GET", "/v1/me", nil)["id"].(string)
 	nextCode := func() { asAccount(t, id, `UPDATE account_mfa SET last_step = 0`) }
-	unlock := func() { asAccount(t, id, `UPDATE accounts SET failed_logins = 0, locked_until = NULL`) }
+	unlock := func() { asAccount(t, id, `UPDATE account_passwords SET failed_logins = 0, locked_until = NULL`) }
 
 	tn.wantError(409, "mfa_not_started", "POST", "/v1/me/mfa/confirm", obj{"code": "123456"})
 	tn.wantError(403, "wrong_credentials", "POST", "/v1/me/mfa", obj{"password": "wrong"})
