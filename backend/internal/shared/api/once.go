@@ -35,7 +35,8 @@ func (c *Ctx) once(route Route) (any, error) {
 		return nil, BadRequest("cannot read the body: " + err.Error())
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	hash, err := secret.Fingerprint(fmt.Appendf(nil, "%s %s\n%s", c.Request.Method, c.Request.URL.RequestURI(), body))
+	request := fmt.Appendf(nil, "%s %s\n%s", c.Request.Method, c.Request.URL.RequestURI(), body)
+	hash, err := secret.TaggedFingerprint(request)
 	if err != nil {
 		return nil, err
 	}
@@ -66,13 +67,24 @@ func (c *Ctx) once(route Route) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !bytes.Equal(savedHash, hash) {
+		// The saved hash may have been made with an older key, see docs/KEY-ROTATION.md.
+		same, err := secret.SameFingerprint(request, savedHash)
+		if errors.Is(err, secret.ErrUnknownKey) {
+			return nil, errKeyRetired
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !same {
 			return nil, Conflict("key_reused", "this Idempotency-Key was used for a different request")
 		}
 		if saved == nil {
 			return nil, nil
 		}
 		answer, err := secret.Open(saved, place)
+		if errors.Is(err, secret.ErrUnknownKey) {
+			return nil, errKeyRetired
+		}
 		return json.RawMessage(answer), err
 	}
 	out, err := route.Do(c)
@@ -93,3 +105,6 @@ func (c *Ctx) once(route Route) (any, error) {
 	_, err = c.Tx.Exec(c, `UPDATE idempotency_keys SET response = $4`+where, c.User.TenantID, c.User.MemberID, key, sealed)
 	return out, err
 }
+
+// The data key was replaced and the old one removed before this key expired.
+var errKeyRetired = Conflict("key_expired", "this Idempotency-Key has expired")

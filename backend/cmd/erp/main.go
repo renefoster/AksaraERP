@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,7 +33,8 @@ const usage = `usage: erp <command>
   resume-tenant    -slug s
   grant-plugin     -slug s -plugin key
   revoke-plugin    -slug s -plugin key
-  reset-mfa        -email e   (lost phone: two-factor login off, all sessions ended)`
+  reset-mfa        -email e   (lost phone: two-factor login off, all sessions ended)
+  reencrypt        [-dry-run] [-batch n]   (move private data to DATA_KEY, see docs/KEY-ROTATION.md)`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,6 +54,8 @@ func run(ctx context.Context, args []string) error {
 
 	var in platform.NewTenant
 	var plugin, email string
+	var dryRun bool
+	var batch int
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.StringVar(&in.Slug, "slug", "", "short name of the tenant, e.g. acme")
 	flags.StringVar(&in.Name, "name", "", "tenant name")
@@ -57,6 +63,8 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&in.OwnerName, "owner-name", "", "name of the first owner")
 	flags.StringVar(&plugin, "plugin", "", "plugin key")
 	flags.StringVar(&email, "email", "", "email of an account")
+	flags.BoolVar(&dryRun, "dry-run", false, "read and decrypt everything, change nothing")
+	flags.IntVar(&batch, "batch", 500, "rows per transaction")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -89,6 +97,8 @@ func run(ctx context.Context, args []string) error {
 		return platform.RevokePlugin(ctx, pool, server.Plugins, in.Slug, plugin)
 	case "reset-mfa":
 		return platform.ResetMFA(ctx, pool, email)
+	case "reencrypt":
+		return reencrypt(ctx, pool, dryRun, batch)
 	}
 	return errors.New(usage)
 }
@@ -102,8 +112,8 @@ func connect(ctx context.Context, env string, open func(context.Context, string)
 }
 
 func serve(ctx context.Context) error {
-	if err := secret.SetKey(os.Getenv("DATA_KEY")); err != nil {
-		return fmt.Errorf("DATA_KEY: %w", err)
+	if err := secret.FromEnv(); err != nil {
+		return err
 	}
 	pool, err := connect(ctx, "DATABASE_URL", db.NewAPIPool)
 	if err != nil {
@@ -150,4 +160,39 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	return <-drained // let running requests finish before the pool closes
+}
+
+func reencrypt(ctx context.Context, pool *pgxpool.Pool, dryRun bool, batch int) error {
+	if err := secret.FromEnv(); err != nil {
+		return err
+	}
+	results, err := db.Reencrypt(ctx, pool, dryRun, batch)
+	verb := "re-encrypted"
+	if dryRun {
+		verb = "would re-encrypt"
+	}
+	fmt.Printf("current key version: %d\n", secret.Version())
+	left := 0
+	for _, r := range results {
+		var counts []string
+		for v, n := range r.Versions {
+			counts = append(counts, fmt.Sprintf("key %d: %d", v, n))
+		}
+		slices.Sort(counts)
+		fmt.Printf("%-30s %s; %s %d, left on older keys %d\n", r.Name, cmp.Or(strings.Join(counts, ", "), "empty"), verb, r.Resealed, r.Remaining)
+		if r.Note != "" {
+			fmt.Printf("%-30s %s\n", "", r.Note)
+		}
+		left += r.Remaining
+	}
+	if err != nil && dryRun {
+		return fmt.Errorf("a value cannot be read with the loaded keys: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("stopped; run it again to continue: %w", err)
+	}
+	if left == 0 && !dryRun {
+		fmt.Println("done: nothing needs the older keys any more")
+	}
+	return nil
 }

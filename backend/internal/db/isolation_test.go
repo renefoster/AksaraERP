@@ -327,6 +327,7 @@ func TestRowsStayInTheirTenantCompanyAndAccount(t *testing.T) {
 		{"website of tenant A", db.Site, tenantA, tenantA, false},
 		{"website of tenant B", db.Site, tenantB, tenantB, false},
 		{"worker", db.Worker, "on", "", false},
+		{"maintenance, as the API role", db.Maintenance, "on", "", false},
 		{"no context", db.Tenant, "", "", false},
 	}
 	// May v see the seeded rows of f?

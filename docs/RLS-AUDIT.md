@@ -41,7 +41,9 @@ Exceptions, all intended: the worker also reads companies, company_plugins, even
 and idempotency_keys of every tenant; members of a tenant read the accounts of their
 colleagues; an account reads its own memberships and their tenants; `site_domains` is
 read by domain; after `db.OpenCompanies` a request reads the employees, and only the
-employees, of every company of its tenant.
+employees, of every company of its tenant; the table owner reads the encrypted tables in
+the `maintenance` context for `erp reencrypt` (the policy names `erp_owner`, so the API
+role gains nothing).
 
 ## Findings
 

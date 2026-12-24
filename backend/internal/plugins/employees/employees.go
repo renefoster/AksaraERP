@@ -76,8 +76,23 @@ func numberHash(tenantID, companyID string, number *secret.Text) ([]byte, error)
 	if number == nil {
 		return nil, nil
 	}
-	return secret.Fingerprint([]byte(strings.Join(
-		[]string{"employee_private.id_number", tenantID, companyID, normalNumber(*number)}, "\n")))
+	return secret.Fingerprint(numberHashInput(tenantID, companyID, *number))
+}
+
+func numberHashInput(tenantID, companyID string, number secret.Text) []byte {
+	return []byte(strings.Join([]string{"employee_private.id_number", tenantID, companyID, normalNumber(number)}, "\n"))
+}
+
+// erp reencrypt moves the private data to a new key and makes the hash again with it.
+func init() {
+	key := []string{"tenant_id", "company_id", "id"}
+	db.RegisterEncrypted(db.EncryptedColumn{Table: "employee_private", Column: "id_number", Key: key,
+		Place: db.CrudPlace("employee_private", "id_number"), Hash: "id_number_hash",
+		MakeHash: func(key []string, plain []byte, version byte) ([]byte, error) {
+			return secret.FingerprintWith(version, numberHashInput(key[0], key[1], secret.Text(plain)))
+		}})
+	db.RegisterEncrypted(db.EncryptedColumn{Table: "employee_private", Column: "bank_account", Key: key,
+		Place: db.CrudPlace("employee_private", "bank_account")})
 }
 
 // explain tells a duplicate ID number from an employee who already has private data.
