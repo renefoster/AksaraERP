@@ -11,7 +11,7 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
 - **Errors** look like `{"error": {"code", "message", "fields"}}`.
   - 400 `bad_request`, `tenant_required`, `invalid_token`, `key_required`; 401 `unauthorized`, and `mfa_required` at login; 404 `not_found`; 429 `rate_limited`
   - 403 `forbidden`, `not_a_member`, `tenant_suspended`, `plugin_disabled`, `wrong_credentials`, `mfa_required` (private data without two-factor login)
-  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`, `mfa_enabled`, `mfa_not_started`
+  - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`, `mfa_enabled`, `mfa_not_started`, `overlap`
   - 422 `invalid` (see `fields`) or `invalid_reference`; 428 `version_required`
   - 503 `busy`: a lock, a query or the whole request took too long. Wait the seconds in `Retry-After`, then send it again; writes with the same `Idempotency-Key`, because in the rare case that time ran out during the final commit the change may have been saved.
 - Each request is one database transaction: it succeeds completely or changes nothing.
@@ -91,6 +91,24 @@ Private data needs the plugin `employees` (Employee Management), which new tenan
 
 - `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. `PATCH` also needs `.read`, because it answers with the whole record. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`.
 - `GET /my/employees/{id}/private`: the caller's own private data, read only, no permission needed. 404 for anyone else's record, also for the direct manager.
+
+Employment contracts also need the plugin `employees`. One record is one term; an extension is a new record. Never put pay or private data in them.
+
+- `/companies/{company}/employment-contracts` and `/employment-contracts/{id}`: the five standard operations with `employment_contract.*`. Fields:
+  - `employee_id`, `kind` (`permanent` or `fixed_term`) and `extends_id` (the contract this one extends, or null) are fixed after creation.
+  - `start_date`, `end_date`: `YYYY-MM-DD`. A fixed-term contract needs an end date, a permanent one has none. The end date is the last day.
+  - `ended_on`, `end_reason` (1 to 200 characters): the last day and the reason of an early end, within the term. Set both with `PATCH` to end a contract early; set both to null to undo it.
+  - `warnings`: read only, see below.
+- Filters: `employee_id`, `kind`, and `ending_before=YYYY-MM-DD`: fixed-term contracts whose end date is before that day, also those already past, that did not end early and have no extension. The law asks for written notice of an extension at least 7 days before the end.
+- An extension is fixed-term, for the same employee, and starts the day after the contract it extends ends. That contract must be fixed-term, without `ended_on`, and can be extended once (409 `duplicate`).
+- A contract with an extension cannot be changed or deleted (409 `in_use`); delete the extension first.
+- Contracts of one employee never overlap (409 `overlap`). `ended_on` counts as the end when it is set.
+- `warnings` lists where a fixed-term contract goes past the legal limits (UU 27/2026, art. 82). It never refuses anything, is computed for each answer and never stored:
+  - `term_too_long`: a first term of more than 2 years
+  - `extension_too_long`: an extension of more than 1 year
+  - `too_many_extensions`: the third extension or a later one
+  - The agreed `end_date` counts, also after an early end. Two years from 2027-01-01 end on 2028-12-31 at the latest.
+  - A contract that starts before 2026-10-28 gets no warnings, because the law has no transition rule. An extension that starts on or after that day is judged by its own length, and all earlier extensions count.
 
 ## Plugins
 

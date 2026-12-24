@@ -23,7 +23,7 @@ Updated 2026-12-18. **In use** = in the repo now. **Decided** = chosen by Rene. 
 
 ## Database
 
-- **PostgreSQL 16**. PostgreSQL decided; version 16 in use locally.
+- **PostgreSQL 16**. PostgreSQL decided; version 16 in use locally. Needs the extension `btree_gist`, which the migrations install; `erp_owner` must own the database or have `CREATE` on it.
 - **Tenant isolation**: one database, `tenant_id` on every business table, forced Row Level Security, foreign keys that include the tenant. In use.
 - **Two roles**: `erp_owner` runs migrations, `erp_app` serves the API. Neither can bypass isolation. In use.
 

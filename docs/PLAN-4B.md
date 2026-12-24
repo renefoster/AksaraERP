@@ -33,6 +33,7 @@
 
 ## Not in 4B
 - Leave, approvals, attendance (4C, 4D), employee documents (waits for file storage), UI.
+- For contracts: compensation money at the end, registration with the ministry, reminders by email, own and team access.
 
 ## Questions
 
@@ -43,6 +44,6 @@
 - [x] 1 migration
 - [x] 2 CRUD
 - [x] 3 own/team access
-- [ ] 4 contracts
+- [x] 4 contracts
 - [ ] 5 duplicate ID check
 - [ ] 6 API docs (each slice documents its own endpoints in `docs/API.md`; this is the final check)

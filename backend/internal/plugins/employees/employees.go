@@ -1,5 +1,5 @@
-// Package employees is the basic module Employee Management: the private data of the
-// core's employees.
+// Package employees is the basic module Employee Management: the private data and the
+// employment contracts of the core's employees.
 package employees
 
 import (
@@ -79,6 +79,8 @@ func register(r *api.Router) {
 	r.Handle(api.Route{Method: "GET", Path: "/v1/my/employees/{id}/private", Scope: api.Member, NeedsMFA: true,
 		CompanyOf: ownCompany,
 		Do:        func(c *api.Ctx) (any, error) { return private.Get(c, c.Request.PathValue("id")) }})
+
+	registerContracts(r)
 }
 
 // ownCompany returns the company of employee {id} if that is the caller, else not found.

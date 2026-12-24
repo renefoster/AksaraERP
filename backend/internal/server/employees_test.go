@@ -176,7 +176,7 @@ func TestEmployeePrivateData(t *testing.T) {
 	}
 	tn.call(204, "DELETE", private, nil)
 	tn.wantError(404, "not_found", "GET", private, nil)
-	tn.exec(tn.company, `INSERT INTO employment_contracts (tenant_id, company_id, employee_id, start_date, contract_type)
+	tn.exec(tn.company, `INSERT INTO employment_contracts (tenant_id, company_id, employee_id, start_date, kind)
 		VALUES ($1, $2, $3, '2026-01-01', 'permanent')`, tn.id, tn.company, id)
 	clerk.wantError(409, "in_use", "DELETE", item, nil)
 	tn.wantRows("employment_contracts", 1)
