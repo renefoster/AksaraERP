@@ -56,7 +56,7 @@ var recurring = &crud.Store[Recurring, RecurringInput, *RecurringInput]{
 		f.Check(!ok || start.After(time.Now().AddDate(-1, 0, 0)), "start_date", "must not be more than a year ago")
 		return f.Err()
 	},
-	OnUpdate: func(old, new RecurringInput) error {
+	OnUpdate: func(_ *api.Ctx, old, new RecurringInput) error {
 		f := api.Fields{}
 		f.Check(old.StartDate == new.StartDate, "start_date", "cannot change; make another recurring journal instead")
 		f.Check(old.EveryMonths == new.EveryMonths, "every_months", "cannot change; make another recurring journal instead")

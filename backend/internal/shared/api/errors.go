@@ -35,6 +35,13 @@ func Conflict(code, msg string) error {
 	return &Error{Status: http.StatusConflict, Code: code, Message: msg}
 }
 
+var errNeedsMFA = &Error{Status: http.StatusForbidden, Code: "mfa_required", Message: "private data needs two-factor login; switch it on in your account"}
+
+// InvalidReference is the answer to a write that names a record that does not exist here.
+func InvalidReference() error {
+	return &Error{Status: http.StatusUnprocessableEntity, Code: "invalid_reference", Message: "a referenced record does not exist"}
+}
+
 // Fields collects validation messages per input field.
 type Fields map[string]string
 
@@ -68,8 +75,10 @@ func toError(err error) *Error {
 		errors.As(NotFound(), &e)
 	case IsDBCode(err, "23505"):
 		errors.As(Conflict("duplicate", "a record with the same unique value already exists"), &e)
+	case IsDBCode(err, "23P01"):
+		errors.As(Conflict("overlap", "the dates overlap those of another record"), &e)
 	case IsDBCode(err, "23503"):
-		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid_reference", Message: "a referenced record does not exist"}
+		errors.As(InvalidReference(), &e)
 	case IsDBCode(err, "P0001"): // RAISE EXCEPTION in our own triggers, written for the client
 		var pgErr *pgconn.PgError
 		errors.As(err, &pgErr)

@@ -51,7 +51,7 @@ var accounts = &crud.Store[Account, AccountInput, *AccountInput]{
 	Entity: "ledger_account", Table: "ledger_accounts", Order: "code",
 	Search: []string{"code", "name"}, Filters: []string{"category", "role", "active", "heading", "parent_id"},
 	Defaults: AccountInput{Active: true},
-	OnUpdate: func(old, new AccountInput) error {
+	OnUpdate: func(_ *api.Ctx, old, new AccountInput) error {
 		f := api.Fields{}
 		f.Check(old.Category == new.Category, "category", "cannot change; create another account instead")
 		f.Check(old.Heading == new.Heading, "heading", "cannot change; create another account instead")

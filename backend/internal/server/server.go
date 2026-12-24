@@ -4,14 +4,16 @@ package server
 import (
 	"net/http"
 
+	"erp/internal/employee"
 	"erp/internal/org"
 	"erp/internal/platform"
 	"erp/internal/plugins/accounting"
+	"erp/internal/plugins/employees"
 	"erp/internal/shared/api"
 )
 
 // Plugins lists the optional modules; a plugin comes after the ones it requires.
-var Plugins = []platform.Plugin{accounting.Plugin}
+var Plugins = []platform.Plugin{accounting.Plugin, employees.Plugin}
 
 func New(config platform.Config) *api.Router {
 	r := api.NewRouter(config.Pool, platform.Identity, api.NewLimiter(config.SitePerMin, config.ClientIPHeader))
@@ -23,5 +25,6 @@ func New(config platform.Config) *api.Router {
 	})
 	platform.Register(r, config)
 	org.Register(r)
+	employee.Register(r)
 	return r
 }

@@ -64,7 +64,7 @@ func Register(r *api.Router) {
 	companies := &crud.Store[Company, CompanyInput, *CompanyInput]{
 		Entity: "company", Table: "companies", Order: "code", Search: []string{"code", "name"}, Filters: []string{"active"},
 		Defaults: CompanyInput{BaseCurrency: "IDR", Active: true},
-		OnUpdate: func(old, new CompanyInput) error {
+		OnUpdate: func(_ *api.Ctx, old, new CompanyInput) error {
 			f := api.Fields{}
 			f.Check(old.BaseCurrency == new.BaseCurrency, "base_currency", "cannot change after the company is created")
 			return f.Err()

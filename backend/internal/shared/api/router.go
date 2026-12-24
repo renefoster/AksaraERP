@@ -51,9 +51,13 @@ type Route struct {
 	Scope        Scope
 	NeedsKey     bool // refuse requests without an Idempotency-Key; for everything that posts
 	WhenInactive bool // allow writes while the company is inactive
+	NeedsMFA     bool // refuse sessions without two-factor login; a sensitive permission implies it
 	Status       int  // success status, 200 by default
-	Do           func(*Ctx) (any, error)
-	plugin       string // the company must have this plugin switched on; set by Handle
+	// CompanyOf, only for scope Member, finds the company of the caller's own record and must
+	// refuse everyone else. The request then enters it, with the same checks as scope Company.
+	CompanyOf func(*Ctx) (string, error)
+	Do        func(*Ctx) (any, error)
+	plugin    string // the company must have this plugin switched on; set by Handle
 }
 
 // Ctx is one authorized request. Everything in it runs in one transaction.
@@ -149,8 +153,12 @@ func (r *Router) Handle(route Route) {
 		panic(name + ": scope Site and a path under " + sitePrefix + " go together")
 	case route.Scope == Site && (r.plugin == "" || route.Method != http.MethodGet):
 		panic(name + ": only plugins have site routes, and only GET")
-	case r.plugin != "" && route.Scope != Company && route.Scope != Site:
-		panic(name + ": a plugin route needs scope Company or Site")
+	case r.plugin != "" && route.Scope != Company && route.Scope != Site && route.CompanyOf == nil:
+		panic(name + ": a plugin route needs scope Company or Site, or Member with CompanyOf")
+	case route.CompanyOf != nil && route.Scope != Member:
+		panic(name + ": CompanyOf needs scope Member")
+	case route.NeedsMFA && (route.Scope == Account || route.Scope == Site):
+		panic(name + ": NeedsMFA works only inside a tenant")
 	case route.NeedsKey && (route.Scope == Account || route.Method == http.MethodGet):
 		panic(name + ": only writes inside a tenant can need an idempotency key")
 	}
@@ -194,8 +202,8 @@ func (r *Router) run(route Route, req *http.Request) (out any, err error) {
 			if err := c.authorize(route); err != nil {
 				return err
 			}
-			if Sensitive(route.Permission) && !c.User.MFA {
-				return &Error{Status: http.StatusForbidden, Code: "mfa_required", Message: "private data needs two-factor login; switch it on in your account"}
+			if (route.NeedsMFA || Sensitive(route.Permission)) && !c.User.MFA {
+				return errNeedsMFA
 			}
 			if req.Method != http.MethodGet {
 				out, err = c.once(route)
@@ -259,7 +267,14 @@ func (c *Ctx) authorize(route Route) error {
 	denied := Forbidden("you need the permission " + route.Permission)
 	switch route.Scope {
 	case Member:
-		return nil
+		if route.CompanyOf == nil {
+			return nil
+		}
+		id, err := route.CompanyOf(c)
+		if err != nil {
+			return err
+		}
+		return c.enterCompany(route, id)
 	case Tenant:
 		if !c.User.Can(route.Permission, "") {
 			return denied
@@ -279,6 +294,22 @@ func (c *Ctx) authorize(route Route) error {
 	if !c.User.Can(route.Permission, id) {
 		return denied
 	}
+	return c.enterCompany(route, id)
+}
+
+// Require checks a permission on top of the route's own, for a change that needs more
+// depending on the data. A sensitive permission also needs two-factor login.
+func (c *Ctx) Require(perm string) error {
+	if !c.User.Can(perm, c.CompanyID) {
+		return Forbidden("you need the permission " + perm)
+	}
+	if Sensitive(perm) && !c.User.MFA {
+		return errNeedsMFA
+	}
+	return nil
+}
+
+func (c *Ctx) enterCompany(route Route, id string) error {
 	c.CompanyID = id
 	var active, pluginOn bool
 	err := c.Tx.QueryRow(c, `

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,13 +31,15 @@ type Store[T any, In any, P Input[In]] struct {
 	Table         string
 	View          string // read records from this view instead of Table
 	CompanyScoped bool
-	Order         string                        // SQL, e.g. "code"
-	Search        []string                      // columns matched by ?q=
-	Filters       []string                      // columns matched by ?column=value
-	Defaults      In                            // starting point for a new record
-	OnCreate      func(c *api.Ctx, in In) error // rules for what clients create
-	OnUpdate      func(old, new In) error       // rules that compare old and new
-	OnDelete      func(old T) error             // rules that protect a record
+	Order         string                              // SQL, e.g. "code"
+	Search        []string                            // columns matched by ?q=
+	Filters       []string                            // columns matched by ?column=value
+	Defaults      In                                  // starting point for a new record
+	OnCreate      func(c *api.Ctx, in In) error       // rules for what clients create
+	OnUpdate      func(c *api.Ctx, old, new In) error // rules that compare old and new
+	OnDelete      func(old T) error                   // rules that protect a record
+	// Derived returns columns computed from the validated input, written with every create and update.
+	Derived func(c *api.Ctx, in In) (map[string]any, error)
 }
 
 // List is a page of records.
@@ -53,11 +56,8 @@ type Cond struct {
 
 // Register adds the five standard routes with permissions <entity>.read, .create, .update and .delete.
 func (s *Store[T, In, P]) Register(r *api.Router, path string, base api.Route) {
-	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
-		private := f.Type == reflect.TypeFor[secret.Text]() || f.Type == reflect.TypeFor[*secret.Text]()
-		if private && !api.Sensitive(s.Entity) {
-			panic(s.Entity + ": has encrypted columns, so its name must start with \"sensitive.\"; the audit log would show them")
-		}
+	if hasSecrets[T]() && !api.Sensitive(s.Entity) {
+		panic(s.Entity + ": has encrypted columns, so its name must start with \"sensitive.\"; the audit log would show them")
 	}
 	if base.Scope == api.Company {
 		s.CompanyScoped = true
@@ -109,7 +109,7 @@ func (s *Store[T, In, P]) List(c *api.Ctx, conds ...Cond) (*List[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	out.Data, err = pgx.CollectRows(rows, pgx.RowToStructByName[T])
+	out.Data, err = pgx.CollectRows(rows, scan[T](s.Table, c.User.TenantID))
 	return out, err
 }
 
@@ -135,7 +135,20 @@ func (s *Store[T, In, P]) Create(c *api.Ctx, in In, extra map[string]any) (*T, e
 	if err := P(&in).Validate(); err != nil {
 		return nil, err
 	}
-	cols, args := values(in)
+	id, _ := extra["id"].(string)
+	newID := id == "" && hasSecrets[In]() // sealing needs the id before the insert
+	if newID {
+		if err := c.Tx.QueryRow(c, "SELECT gen_random_uuid()::text").Scan(&id); err != nil {
+			return nil, err
+		}
+	}
+	cols, args, err := values(in, s.Table, c.User.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if newID {
+		cols, args = append(cols, "id"), append(args, id)
+	}
 	cols, args = append(cols, "tenant_id"), append(args, c.User.TenantID)
 	if s.CompanyScoped {
 		cols, args = append(cols, "company_id"), append(args, c.CompanyID)
@@ -143,11 +156,13 @@ func (s *Store[T, In, P]) Create(c *api.Ctx, in In, extra map[string]any) (*T, e
 	for col, v := range extra {
 		cols, args = append(cols, col), append(args, v)
 	}
+	if cols, args, err = s.derive(c, in, cols, args); err != nil {
+		return nil, err
+	}
 	marks := make([]string, len(cols))
 	for i := range cols {
 		marks[i] = fmt.Sprintf("$%d", i+1)
 	}
-	var id string
 	sql := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING id::text",
 		s.Table, strings.Join(cols, ", "), strings.Join(marks, ", "))
 	if err := c.Tx.QueryRow(c, sql, args...).Scan(&id); err != nil {
@@ -189,11 +204,17 @@ func (s *Store[T, In, P]) UpdateFromBody(c *api.Ctx, id string) (*T, error) {
 		return nil, err
 	}
 	if s.OnUpdate != nil {
-		if err := s.OnUpdate(*old, *in); err != nil {
+		if err := s.OnUpdate(c, *old, *in); err != nil {
 			return nil, err
 		}
 	}
-	cols, args := values(*in)
+	cols, args, err := values(*in, s.Table, c.User.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if cols, args, err = s.derive(c, *in, cols, args); err != nil {
+		return nil, err
+	}
 	for i, col := range cols {
 		cols[i] = fmt.Sprintf("%s = $%d", col, i+1)
 	}
@@ -206,6 +227,18 @@ func (s *Store[T, In, P]) UpdateFromBody(c *api.Ctx, id string) (*T, error) {
 		return nil, err
 	}
 	return after, c.Audit("update", s.Entity, id, before, after)
+}
+
+// derive adds the Derived columns to the columns to write.
+func (s *Store[T, In, P]) derive(c *api.Ctx, in In, cols []string, args []any) ([]string, []any, error) {
+	if s.Derived == nil {
+		return cols, args, nil
+	}
+	derived, err := s.Derived(c, in)
+	for col, v := range derived {
+		cols, args = append(cols, col), append(args, v)
+	}
+	return cols, args, err
 }
 
 // Delete removes a record that nothing refers to. Used records are switched off with active = false.
@@ -255,31 +288,102 @@ func load[R, T, In any, P Input[In]](c *api.Ctx, s *Store[T, In, P], from, id, s
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByName[R])
+	return pgx.CollectExactlyOneRow(rows, pgx.RowToFunc[*R](func(row pgx.CollectableRow) (*R, error) {
+		out, err := scan[R](s.Table, c.User.TenantID)(row)
+		return &out, err
+	}))
 }
 
-// selectList reads strings as text, so uuid and char columns fit Go strings.
+func columns[T any]() (fields []reflect.StructField) {
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+		if col := f.Tag.Get("db"); col != "" && col != "-" {
+			fields = append(fields, f)
+		}
+	}
+	return fields
+}
+
+func isSecret(f reflect.StructField) bool {
+	return f.Type == reflect.TypeFor[secret.Text]() || f.Type == reflect.TypeFor[*secret.Text]()
+}
+
+func hasSecrets[T any]() bool { return slices.ContainsFunc(columns[T](), isSecret) }
+
+// place is where a sealed value belongs. Renaming a table or column makes its values unreadable.
+func place(table, col, tenantID, id string) string {
+	return strings.Join([]string{table, col, tenantID, id}, ":")
+}
+
+// selectList reads strings as text, so uuid and char columns fit Go strings. It ends with
+// the record id, which scan needs also when T has none.
 func selectList[T any]() string {
 	var cols []string
-	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+	for _, f := range columns[T]() {
 		col := f.Tag.Get("db")
-		if col == "" || col == "-" {
-			continue
-		}
 		if f.Type == reflect.TypeFor[string]() || f.Type == reflect.TypeFor[*string]() {
 			col += "::text AS " + col
 		}
 		cols = append(cols, col)
 	}
-	return strings.Join(cols, ", ")
+	return strings.Join(append(cols, "id::text AS record_id"), ", ")
 }
 
-func values(in any) (cols []string, args []any) {
-	v := reflect.ValueOf(in)
-	for _, f := range reflect.VisibleFields(v.Type()) {
-		if col := f.Tag.Get("db"); col != "" {
-			cols, args = append(cols, col), append(args, v.FieldByIndex(f.Index).Interface())
+// scan reads a row of selectList[T] and opens its encrypted columns.
+func scan[T any](table, tenantID string) pgx.RowToFunc[T] {
+	fields := columns[T]()
+	return func(row pgx.CollectableRow) (out T, err error) {
+		v := reflect.ValueOf(&out).Elem()
+		var id string
+		targets, sealed := make([]any, len(fields)), make([][]byte, len(fields))
+		for i, f := range fields {
+			if isSecret(f) {
+				targets[i] = &sealed[i]
+			} else {
+				targets[i] = v.FieldByIndex(f.Index).Addr().Interface()
+			}
 		}
+		if err := row.Scan(append(targets, &id)...); err != nil {
+			return out, err
+		}
+		for i, f := range fields {
+			nullable := f.Type.Kind() == reflect.Pointer
+			if !isSecret(f) || nullable && sealed[i] == nil {
+				continue
+			}
+			at := place(table, f.Tag.Get("db"), tenantID, id)
+			plain, err := secret.Open(sealed[i], at)
+			if err != nil {
+				return out, fmt.Errorf("open %s: %w", at, err)
+			}
+			text := secret.Text(plain)
+			if nullable {
+				v.FieldByIndex(f.Index).Set(reflect.ValueOf(&text))
+			} else {
+				v.FieldByIndex(f.Index).Set(reflect.ValueOf(text))
+			}
+		}
+		return out, nil
 	}
-	return cols, args
+}
+
+// values returns the columns to write, with the encrypted ones sealed for this record.
+func values[In any](in In, table, tenantID, id string) (cols []string, args []any, err error) {
+	v := reflect.ValueOf(in)
+	for _, f := range columns[In]() {
+		col, arg := f.Tag.Get("db"), v.FieldByIndex(f.Index).Interface()
+		if isSecret(f) {
+			text, ok := arg.(secret.Text)
+			if p, _ := arg.(*secret.Text); p != nil {
+				text, ok = *p, true
+			}
+			arg = nil
+			if ok {
+				if arg, err = secret.Seal([]byte(text), place(table, col, tenantID, id)); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		cols, args = append(cols, col), append(args, arg)
+	}
+	return cols, args, nil
 }
