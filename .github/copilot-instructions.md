@@ -12,7 +12,7 @@ For Go changes:
 - Run commands in `backend/`.
 - Build with `go build ./...`.
 - Check with `go vet ./...`.
-- Test with `go test ./...`; tests need PostgreSQL and wipe the `erp_test`
+- Test with `go test -race ./...`; tests need PostgreSQL and wipe the `erp_test`
   database.
 - Format changed Go files with `gofmt -w`.
 - Keep plain SQL explicit and parameterized.
