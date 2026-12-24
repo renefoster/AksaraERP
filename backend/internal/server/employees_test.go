@@ -1,14 +1,17 @@
 package server_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
 	"erp/internal/db"
+	"erp/internal/shared/secret"
 )
 
 // branch adds a branch and returns its id.
@@ -179,4 +182,390 @@ func TestEmployeePrivateData(t *testing.T) {
 	tn.wantRows("employment_contracts", 1)
 	tn.exec(tn.company, `DELETE FROM employment_contracts`)
 	clerk.call(204, "DELETE", item, nil)
+}
+
+// staff adds an employee; extra adds fields. It returns the id.
+func (tn tenant) staff(company, branch, name string, extra obj) string {
+	tn.t.Helper()
+	in := obj{"name": name, "position": "Staff", "branch_id": branch}
+	for k, v := range extra {
+		in[k] = v
+	}
+	return tn.call(201, "POST", "/v1/companies/"+company+"/employees", in)["id"].(string)
+}
+
+// wantNames checks which employees a list shows, in order of name.
+func (c client) wantNames(path string, want ...string) {
+	c.t.Helper()
+	out := c.call(200, "GET", path, nil)
+	got := []string{}
+	for _, e := range out["data"].([]any) {
+		got = append(got, e.(obj)["name"].(string))
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") || out["total"] != float64(len(want)) {
+		c.t.Fatalf("%s: want %v, got %v (total %v)", path, want, got, out["total"])
+	}
+}
+
+func TestOwnAndTeamAccess(t *testing.T) {
+	const own, team = "/v1/my/employees", "/v1/my/team"
+	tn := newTenant(t)
+	tn.enableMFA() // linking a login needs it
+	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
+	jkt, bdg := tn.branch(tn.company, "JKT"), tn.branch(other, "BDG")
+	none := tn.role("None")
+	boss, bossID := tn.user("boss", none, "")
+	lead, leadID := tn.user("lead", none, "")
+	worker, workerID := tn.user("worker", none, "")
+	outsider, _ := tn.user("outsider", none, "")
+
+	// Boss manages Lead and Peer, Lead manages Worker; in the other company Lead manages Far.
+	path := "/v1/companies/" + tn.company + "/employees"
+	bossEmp := tn.staff(tn.company, jkt, "Boss", obj{"member_id": bossID})
+	leadEmp := tn.staff(tn.company, jkt, "Lead", obj{"member_id": leadID, "manager_id": bossEmp})
+	peerEmp := tn.staff(tn.company, jkt, "Peer", obj{"manager_id": bossEmp})
+	workerEmp := tn.staff(tn.company, jkt, "Worker", obj{"member_id": workerID, "manager_id": leadEmp})
+	leadOther := tn.staff(other, bdg, "Lead Other", obj{"member_id": leadID})
+	tn.staff(other, bdg, "Far", obj{"manager_id": leadOther})
+	tn.staff(other, bdg, "Unlinked", nil)
+
+	boss.wantNames(own, "Boss")
+	boss.wantNames(team, "Lead", "Peer")
+	lead.wantNames(own, "Lead", "Lead Other")
+	lead.wantNames(team, "Far", "Worker")
+	worker.wantNames(own, "Worker")
+	worker.wantNames(team)
+	for _, c := range []client{outsider, tn.client} { // no record: nothing, not even for the Owner
+		c.wantNames(own)
+		c.wantNames(team)
+	}
+
+	// HR uses the ordinary routes, which stay closed to people without the permission.
+	tn.wantNames(path+"?manager_id="+bossEmp, "Lead", "Peer")
+	for _, c := range []client{boss, lead, worker} {
+		c.wantError(403, "forbidden", "GET", path, nil)
+		c.wantError(403, "forbidden", "GET", path+"/"+workerEmp, nil)
+		c.wantError(403, "forbidden", "PATCH", path+"/"+workerEmp, obj{"name": "X"})
+	}
+
+	// Filters only narrow.
+	lead.wantNames(team + "?manager_id=" + bossEmp)
+	lead.wantNames(team + "?q=peer")
+	lead.wantNames(team+"?q=work", "Worker")
+	lead.wantNames(team + "?status=inactive")
+	lead.wantNames(team+"?member_id="+bossID, "Far", "Worker")
+	worker.wantNames(own + "?manager_id=" + bossEmp)
+	worker.wantNames(own + "?q=boss")
+	worker.wantNames(own+"?member_id="+bossID, "Worker")
+
+	// The same person in another tenant: the two stay apart.
+	var email string
+	err := db.With(t.Context(), owner, db.Tenant, tn.id, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT email FROM member_list WHERE id = $1`, leadID).Scan(&email)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newTenant(t)
+	b.enableMFA()
+	b.join(email, b.role("None"), "")
+	leadB := client{t, lead.token, b.id}
+	leadB.wantNames(own)
+	leadB.wantNames(team)
+	branchB := b.branch(b.company, "SBY")
+	leadBEmp := b.staff(b.company, branchB, "Lead B", obj{"member_id": leadB.call(200, "GET", "/v1/access", nil)["member_id"]})
+	b.staff(b.company, branchB, "Worker B", obj{"manager_id": leadBEmp})
+	leadB.wantNames(own, "Lead B")
+	leadB.wantNames(team, "Worker B")
+	client{t, worker.token, b.id}.wantError(403, "not_a_member", "GET", own, nil)
+
+	// An inactive company stays readable, as everywhere else.
+	tn.call(200, "PATCH", "/v1/companies/"+other, obj{"active": false})
+	lead.wantNames(own, "Lead", "Lead Other")
+	lead.wantNames(team, "Far", "Worker")
+
+	// Changes count at once: another manager, an inactive manager, no manager, no login, no membership.
+	tn.call(200, "PATCH", path+"/"+peerEmp, obj{"manager_id": leadEmp})
+	boss.wantNames(team, "Lead")
+	lead.wantNames(team, "Far", "Peer", "Worker")
+	tn.call(200, "PATCH", path+"/"+leadEmp, obj{"status": "inactive"})
+	lead.wantNames(team, "Far")
+	lead.wantNames(own, "Lead", "Lead Other")
+	boss.wantNames(team, "Lead")
+	if got := tn.call(200, "PATCH", path+"/"+leadEmp, obj{"manager_id": nil}); got["manager_id"] != nil || got["member_id"] != leadID {
+		t.Fatalf("null cleared the wrong fields: %v", got)
+	}
+	boss.wantNames(team)
+	if got := tn.call(200, "PATCH", path+"/"+workerEmp, obj{"member_id": nil}); got["member_id"] != nil || got["manager_id"] != leadEmp {
+		t.Fatalf("null cleared the wrong fields: %v", got)
+	}
+	worker.wantNames(own)
+	tn.call(200, "PATCH", "/v1/members/"+bossID, obj{"active": false})
+	boss.wantError(403, "not_a_member", "GET", own, nil)
+	boss.wantError(403, "not_a_member", "GET", team, nil)
+}
+
+func TestOwnPrivateData(t *testing.T) {
+	const idNumber, bank = "3171-OWN-ID", "BCA-OWN-BANK"
+	tn := newTenant(t)
+	tn.enableMFA()
+	jkt := tn.branch(tn.company, "JKT")
+	none := tn.role("None")
+	lead, leadID := tn.user("lead", none, "")
+	worker, workerID := tn.user("worker", none, "")
+	peer, peerID := tn.user("peer", none, "")
+	path := "/v1/companies/" + tn.company + "/employees"
+	leadEmp := tn.staff(tn.company, jkt, "Lead", obj{"member_id": leadID})
+	workerEmp := tn.staff(tn.company, jkt, "Worker", obj{"member_id": workerID, "manager_id": leadEmp})
+	tn.staff(tn.company, jkt, "Peer", obj{"member_id": peerID, "manager_id": leadEmp})
+	tn.call(201, "POST", path+"/"+workerEmp+"/private", obj{"id_number": idNumber, "bank_account": bank})
+	private := func(id string) string { return "/v1/my/employees/" + id + "/private" }
+
+	worker.wantError(403, "mfa_required", "GET", private(workerEmp), nil)
+	stranger := newTenant(t)
+	for _, c := range []client{worker, lead, peer, stranger.client} {
+		c.enableMFA()
+	}
+	wantOwn := func(c client) {
+		t.Helper()
+		if got := c.call(200, "GET", private(workerEmp), nil); got["id_number"] != idNumber || got["bank_account"] != bank {
+			t.Fatalf("wrong private data: %v", got)
+		}
+	}
+	wantOwn(worker)
+	// Others get the answer of an unknown id, whatever their role; so does a person without a private record.
+	for _, c := range []client{lead, peer, tn.client, stranger.client} {
+		c.wantError(404, "not_found", "GET", private(workerEmp), nil)
+	}
+	for _, id := range []string{leadEmp, tn.company, "x"} {
+		lead.wantError(404, "not_found", "GET", private(id), nil)
+	}
+
+	// The lists never contain it, also not with two-factor login.
+	for _, body := range []string{worker.send("GET", "/v1/my/employees", nil, nil).Body.String(), lead.send("GET", "/v1/my/team", nil, nil).Body.String()} {
+		if !strings.Contains(body, "Worker") {
+			t.Fatalf("no record in %s", body)
+		}
+		for _, secret := range []string{"id_number", "bank_account", idNumber, bank} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("private data in %s", body)
+			}
+		}
+	}
+
+	company := "/v1/companies/" + tn.company
+	tn.call(200, "PATCH", company, obj{"active": false})
+	wantOwn(worker)
+	tn.call(200, "PATCH", company, obj{"active": true})
+
+	// Only the person learns that the plugin is off.
+	tn.call(200, "DELETE", company+"/plugins/employees", nil)
+	worker.wantError(403, "plugin_disabled", "GET", private(workerEmp), nil)
+	lead.wantError(404, "not_found", "GET", private(workerEmp), nil)
+	tn.call(200, "PUT", company+"/plugins/employees", nil)
+
+	tn.call(200, "PATCH", path+"/"+workerEmp, obj{"member_id": nil})
+	worker.wantError(404, "not_found", "GET", private(workerEmp), nil)
+	successor, successorID := tn.user("successor", none, "")
+	successor.enableMFA()
+	tn.call(200, "PATCH", path+"/"+workerEmp, obj{"member_id": successorID})
+	wantOwn(successor)
+	worker.wantError(404, "not_found", "GET", private(workerEmp), nil)
+}
+
+func TestEmployeeLinksAreChecked(t *testing.T) {
+	tn, stranger := newTenant(t), newTenant(t)
+	tn.enableMFA()
+	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
+	jkt, bdg := tn.branch(tn.company, "JKT"), tn.branch(other, "BDG")
+	path := "/v1/companies/" + tn.company + "/employees"
+	ani := tn.staff(tn.company, jkt, "Ani", obj{"member_id": tn.memberID})
+	budi := tn.staff(tn.company, jkt, "Budi", obj{"manager_id": ani})
+	far := tn.staff(other, bdg, "Far", obj{"member_id": tn.memberID}) // the same login in another company is fine
+
+	tn.wantError(422, "invalid", "PATCH", path+"/"+budi, obj{"manager_id": budi})
+	for _, c := range []struct {
+		status             int
+		code, field, value string
+	}{
+		{422, "invalid", "manager_id", "x"},
+		{422, "invalid", "member_id", ""},
+		{422, "invalid_reference", "manager_id", far},
+		{422, "invalid_reference", "manager_id", tn.memberID},
+		{422, "invalid_reference", "member_id", stranger.memberID},
+		{409, "duplicate", "member_id", tn.memberID},
+	} {
+		tn.wantError(c.status, c.code, "PATCH", path+"/"+budi, obj{c.field: c.value})
+		tn.wantError(c.status, c.code, "POST", path, obj{"name": "New", "position": "Staff", "branch_id": jkt, c.field: c.value})
+	}
+	tn.wantError(409, "in_use", "DELETE", path+"/"+ani, nil)
+	tn.call(200, "PATCH", path+"/"+budi, obj{"manager_id": nil})
+	tn.call(204, "DELETE", path+"/"+ani, nil)
+}
+
+// Whoever is linked can read the private data, so linking must not be a way around its permission.
+func TestLinkingNeedsAccessToPrivateData(t *testing.T) {
+	tn := newTenant(t)
+	tn.enableMFA()
+	jkt := tn.branch(tn.company, "JKT")
+	path := "/v1/companies/" + tn.company + "/employees"
+	basic := []string{"employee.read", "employee.create", "employee.update"}
+	hr, hrID := tn.user("hr", tn.role("HR", basic...), "")
+	hr.enableMFA()
+	ani, budi := tn.staff(tn.company, jkt, "Ani", nil), tn.staff(tn.company, jkt, "Budi", nil)
+	link := obj{"member_id": hrID}
+	newLinked := obj{"name": "Me", "position": "HR", "branch_id": jkt, "member_id": hrID}
+	refused := func(c client, code string) {
+		t.Helper()
+		c.wantError(403, code, "POST", path, newLinked)
+		c.wantError(403, code, "PATCH", path+"/"+ani, link)
+		tn.wantNames(path, "Ani", "Budi")
+		if got := tn.call(200, "GET", path+"/"+ani, nil); got["member_id"] != nil {
+			t.Fatalf("a refused link was saved: %v", got)
+		}
+	}
+
+	refused(hr, "forbidden")
+	tn.call(200, "DELETE", "/v1/companies/"+tn.company+"/plugins/employees", nil)
+	refused(hr, "forbidden") // the plugin can be switched on later
+	tn.call(200, "PUT", "/v1/companies/"+tn.company+"/plugins/employees", nil)
+	tn.call(201, "POST", path+"/"+ani+"/private", obj{"id_number": "3171"})
+	refused(hr, "forbidden")
+
+	// The permission in another company does not count here.
+	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
+	full := tn.role("Full HR", append(basic, "sensitive.employee_private.read")...)
+	tn.call(200, "PUT", "/v1/members/"+hrID+"/roles", obj{"data": []obj{
+		{"role_id": tn.roleID("HR")}, {"role_id": full, "company_id": other}}})
+	refused(hr, "forbidden")
+
+	senior, seniorID := tn.user("senior", full, tn.company)
+	refused(senior, "mfa_required")
+	senior.enableMFA()
+	senior.call(200, "PATCH", path+"/"+ani, obj{"member_id": seniorID})
+	senior.call(201, "POST", path, newLinked)
+
+	// Without the permission: everything else on a linked employee, the same link again, and unlinking.
+	got := hr.call(200, "PATCH", path+"/"+ani, obj{"name": "Ani B", "manager_id": budi, "status": "inactive", "member_id": strings.ToUpper(seniorID)})
+	if got["name"] != "Ani B" || got["manager_id"] != budi || got["status"] != "inactive" || got["member_id"] != seniorID {
+		t.Fatalf("wrong update: %v", got)
+	}
+	hr.wantError(403, "forbidden", "PATCH", path+"/"+ani, link)
+	if got := hr.call(200, "PATCH", path+"/"+ani, obj{"member_id": nil}); got["member_id"] != nil {
+		t.Fatalf("not unlinked: %v", got)
+	}
+	hr.wantError(403, "forbidden", "PATCH", path+"/"+ani, obj{"member_id": seniorID})
+}
+
+// An update answers with the whole record, so it needs the read permission too.
+func TestPrivateUpdateNeedsRead(t *testing.T) {
+	tn := newTenant(t)
+	tn.enableMFA()
+	private := "/v1/companies/" + tn.company + "/employees/" + tn.staff(tn.company, tn.branch(tn.company, "JKT"), "Ani", nil) + "/private"
+	saved := tn.call(201, "POST", private, obj{"id_number": "3171-SECRET", "bank_account": "BCA-1"})
+	version := map[string]string{"If-Match": saved["updated_at"].(string)}
+	writer, _ := tn.user("writer", tn.role("Writer", "sensitive.employee_private.update"), tn.company)
+	editor, _ := tn.user("editor", tn.role("Editor", "sensitive.employee_private.update", "sensitive.employee_private.read"), tn.company)
+	writer.enableMFA()
+	editor.enableMFA()
+	for _, body := range []obj{{}, {"bank_account": "BCA-2"}} {
+		res := writer.send("PATCH", private, version, body)
+		if res.Code != 403 || strings.Contains(res.Body.String(), "3171-SECRET") || strings.Contains(res.Body.String(), "BCA-") {
+			t.Fatalf("got %d %s", res.Code, res.Body)
+		}
+	}
+	if got := editor.call(200, "PATCH", private, obj{}); got["bank_account"] != "BCA-1" {
+		t.Fatalf("a refused update was saved: %v", got)
+	}
+	if got := editor.call(200, "PATCH", private, obj{"bank_account": nil}); got["bank_account"] != nil || got["id_number"] != "3171-SECRET" {
+		t.Fatalf("wrong record: %v", got)
+	}
+}
+
+// Someone who can write to the database, but has no key, cannot move a value to where they may read it.
+func TestPrivateValuesOnlyOpenInTheirPlace(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(previous)
+
+	tn := newTenant(t)
+	tn.enable(tn.company, "base", "extra")
+	tn.enableMFA()
+	branch := tn.branch(tn.company, "JKT")
+	path := "/v1/companies/" + tn.company + "/employees/"
+	ani, budi := tn.staff(tn.company, branch, "Ani", nil), tn.staff(tn.company, branch, "Budi", nil)
+	tn.call(201, "POST", path+ani+"/private", obj{"id_number": "ID-ANI", "bank_account": "BANK-ANI"})
+	tn.call(201, "POST", path+budi+"/private", obj{"id_number": "ID-BUDI", "bank_account": "BANK-BUDI"})
+	refused := func(c client, method, path string) {
+		t.Helper()
+		res := c.send(method, path, nil, obj{})
+		if res.Code != 500 || strings.Contains(res.Body.String(), "ID-") || strings.Contains(res.Body.String(), "BANK-") {
+			t.Fatalf("%s %s: got %d %s", method, path, res.Code, res.Body)
+		}
+	}
+
+	const swapPeople = `UPDATE employee_private p SET bank_account = o.bank_account FROM employee_private o WHERE o.id <> p.id`
+	tn.exec(tn.company, swapPeople)
+	for _, id := range []string{ani, budi} {
+		refused(tn.client, "GET", path+id+"/private")
+		refused(tn.client, "PATCH", path+id+"/private")
+	}
+	tn.exec(tn.company, swapPeople)
+	const swapColumns = `UPDATE employee_private SET id_number = bank_account, bank_account = id_number`
+	tn.exec(tn.company, swapColumns)
+	refused(tn.client, "GET", path+ani+"/private")
+	tn.exec(tn.company, swapColumns)
+	if got := tn.call(200, "GET", path+ani+"/private", nil); got["id_number"] != "ID-ANI" || got["bank_account"] != "BANK-ANI" {
+		t.Fatalf("back in place, but got %v", got)
+	}
+
+	// The same record id in another tenant, so only the tenant differs.
+	salaries := "/v1/companies/" + tn.company + "/salaries"
+	id := tn.call(201, "POST", salaries, obj{"amount": 1, "account_number": "BANK-SALARY"})["id"].(string)
+	if got := tn.call(200, "GET", salaries, nil)["data"].([]any)[0].(obj); got["account_number"] != "BANK-SALARY" || got["note"] != nil {
+		t.Fatalf("wrong list: %v", got)
+	}
+	var sealed []byte
+	err := db.With(t.Context(), owner, db.Tenant, tn.id, func(tx pgx.Tx) error {
+		if err := db.EnterCompany(t.Context(), tx, tn.company); err != nil {
+			return err
+		}
+		return tx.QueryRow(t.Context(), `DELETE FROM fake_salaries WHERE id = $1 RETURNING account_number`, id).Scan(&sealed)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newTenant(t)
+	b.enable(b.company, "base", "extra")
+	b.enableMFA()
+	b.exec(b.company, `INSERT INTO fake_salaries (id, tenant_id, company_id, amount, account_number) VALUES ($1, $2, $3, 1, $4)`,
+		id, b.id, b.company, sealed)
+	refused(b.client, "GET", "/v1/companies/"+b.company+"/salaries/"+id)
+	refused(b.client, "GET", "/v1/companies/"+b.company+"/salaries")
+
+	if text := logged.String(); !strings.Contains(text, "open employee_private:bank_account:") ||
+		strings.Contains(text, "ID-") || strings.Contains(text, "BANK-") || strings.Contains(text, fmt.Sprintf("%x", sealed)) {
+		t.Fatalf("wrong log: %s", text)
+	}
+}
+
+// Code that goes around crud.Store gets an error, never an unbound or readable value.
+func TestSecretTextNeedsAStore(t *testing.T) {
+	text := secret.Text("private")
+	for _, sql := range []string{`SELECT $1::bytea`, `SELECT $1::text`} {
+		for _, arg := range []any{text, &text} {
+			var out []byte
+			if err := app.QueryRow(t.Context(), sql, arg).Scan(&out); err == nil {
+				t.Fatalf("%s wrote %T as %q", sql, arg, out)
+			}
+		}
+	}
+	for _, sql := range []string{`SELECT 'x'::bytea`, `SELECT 'x'::text`} {
+		var direct secret.Text
+		var pointer *secret.Text
+		if app.QueryRow(t.Context(), sql).Scan(&direct) == nil || app.QueryRow(t.Context(), sql).Scan(&pointer) == nil {
+			t.Fatalf("%s was read without a place", sql)
+		}
+	}
 }

@@ -76,10 +76,10 @@ Modules work together through `api.Event` (`internal/shared/api/events.go`):
 
 - Salaries, ID numbers, bank accounts and similar go in their own tables, never in employee basics.
 - Their entity name starts with `sensitive.` (for example `sensitive.salary`). Then only Owner has the permissions by itself; Administrator and Viewer do not, and nobody can hand them out without holding them. The audit log records which fields changed, not the values.
-- Ledger tables and tables with personal data call `isolate_company` in their migration, other tables `isolate_tenant`. With `isolate_company` the database shows no rows until the request has been allowed into that company.
+- Ledger tables and tables with personal data call `isolate_company` in their migration, other tables `isolate_tenant`. With `isolate_company` the database shows no rows until the request has been allowed into that company. The one exception is a table with a policy `all_companies` (now only `employees`, for own and team access): after `db.OpenCompanies` it can be read across the tenant's companies, and the query itself must limit the rows.
 - Payroll posts totals per account, not per person.
-- Routes with a `sensitive.` permission need a session with two-factor login (TOTP). Never return private data from a route with an ordinary permission.
-- Private columns are `bytea` and use `secret.Text` (`internal/shared/secret`): AES-256-GCM with the key in `DATA_KEY`. They cannot be searched, filtered, sorted or unique, and the entity must be `sensitive.`.
+- Routes with a `sensitive.` permission, or with `NeedsMFA` (a person's own private data), need a session with two-factor login (TOTP). Never return private data from any other route.
+- Private columns are `bytea` and use `secret.Text` (`internal/shared/secret`): AES-256-GCM with the key in `DATA_KEY`. They cannot be searched, filtered, sorted or unique, and the entity must be `sensitive.`. `crud.Store` binds each value to its table, column, tenant and record id: a value copied elsewhere in the database does not open and the request fails with 500. Outside a store `secret.Text` cannot be written or read. Renaming such a table or column needs a re-encryption.
 - Saved answers for an `Idempotency-Key` are encrypted too, and kept for seven days.
 - `DATA_KEY` is never stored in the database or its backups. Without it the encrypted data is lost, so keep a copy elsewhere. Replacing the key needs a re-encryption command that does not exist yet; each value already records its key version.
 

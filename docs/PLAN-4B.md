@@ -16,7 +16,7 @@
 ## Slices, each its own PR from `main` on branch `feat/employees`
 1. Migration `00007`: `employees` (basics only), `employee_private` (ID number, bank, encrypted with `secret.Text`), `employment_contracts` (start, end, type, effective-dated limits). Down migration included.
 2. Employee CRUD through `internal/shared/crud`, `sensitive.` permissions for the private table, audit log hidden values.
-3. Own and team access: a person reads their own record; a direct manager reads their team; HR reads all. Enforced in SQL and in the route, not only in the UI.
+3. Own and team access: a person reads their own record; a direct manager reads their team; HR reads all. Decided by Rene (2026-12-24): a person may also read their own private data (ID number, bank account), only with two-factor login; a direct manager never sees private data. Our safeguard, not a decision by Rene: linking a login (`member_id`) also needs `sensitive.employee_private.read` and two-factor login; this closes a way around the sensitive permission. Enforced in SQL and in the route, not only in the UI.
 4. Contracts: create, renew, end; warn when a contract nears its legal limit; limit read from settings.
 5. Duplicate check for encrypted ID numbers (open item from 4A), via a keyed hash column.
 6. `docs/API.md` update.
@@ -42,7 +42,7 @@
 
 - [x] 1 migration
 - [x] 2 CRUD
-- [ ] 3 own/team access
+- [x] 3 own/team access
 - [ ] 4 contracts
 - [ ] 5 duplicate ID check
 - [ ] 6 API docs (each slice documents its own endpoints in `docs/API.md`; this is the final check)

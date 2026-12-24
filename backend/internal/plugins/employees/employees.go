@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"erp/internal/db"
+	"erp/internal/employee"
 	"erp/internal/platform"
 	"erp/internal/shared/api"
 	"erp/internal/shared/crud"
@@ -42,7 +44,7 @@ func (in *PrivateInput) Validate() error {
 }
 
 var private = &crud.Store[Private, PrivateInput, *PrivateInput]{
-	Entity: "sensitive.employee_private", Table: "employee_private", CompanyScoped: true,
+	Entity: employee.PrivateEntity, Table: "employee_private", CompanyScoped: true,
 }
 
 func register(r *api.Router) {
@@ -66,6 +68,29 @@ func register(r *api.Router) {
 		}
 		return private.Create(c, in, map[string]any{"id": id})
 	})
-	add("PATCH", "update", 0, func(c *api.Ctx, id string) (any, error) { return private.UpdateFromBody(c, id) })
+	add("PATCH", "update", 0, func(c *api.Ctx, id string) (any, error) {
+		if err := c.Require(private.Entity + ".read"); err != nil { // the answer is the whole record
+			return nil, err
+		}
+		return private.UpdateFromBody(c, id)
+	})
 	add("DELETE", "delete", 0, func(c *api.Ctx, id string) (any, error) { return nil, private.Delete(c, id) })
+
+	r.Handle(api.Route{Method: "GET", Path: "/v1/my/employees/{id}/private", Scope: api.Member, NeedsMFA: true,
+		CompanyOf: ownCompany,
+		Do:        func(c *api.Ctx) (any, error) { return private.Get(c, c.Request.PathValue("id")) }})
+}
+
+// ownCompany returns the company of employee {id} if that is the caller, else not found.
+func ownCompany(c *api.Ctx) (company string, err error) {
+	id, err := c.ID()
+	if err != nil {
+		return "", err
+	}
+	if err := db.OpenCompanies(c, c.Tx); err != nil {
+		return "", err
+	}
+	err = c.Tx.QueryRow(c, `SELECT company_id::text FROM employees WHERE id = $1 AND member_id = $2`,
+		id, c.User.MemberID).Scan(&company)
+	return company, err
 }

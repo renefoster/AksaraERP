@@ -80,11 +80,17 @@ Filters: `q`, `active`.
 
 ## Employees
 
-- `/companies/{company}/employees` and `/employees/{id}`: the five standard operations with `employee.*`. Fields `name`, `position`, `branch_id` (a branch of this company), `status` (`active` by default, or `inactive`). Filters: `q` (name and position), `status`, `branch_id`. Never contains private data. An employee with private data or contracts cannot be deleted (409 `in_use`); set `status` to `inactive`.
+- `/companies/{company}/employees` and `/employees/{id}`: the five standard operations with `employee.*`. Fields `name`, `position`, `branch_id` (a branch of this company), `status` (`active` by default, or `inactive`), and two that may be null: `member_id` (the person's login; at most one employee per member in a company; setting or changing it also needs `sensitive.employee_private.read` and two-factor login, because that person can then read the private data, while clearing it does not) and `manager_id` (the direct manager, another employee of this company). Filters: `q` (name and position), `status`, `branch_id`, `manager_id`. Never contains private data. An employee who manages others, or has private data or contracts, cannot be deleted (409 `in_use`); set `status` to `inactive`.
+
+These two need only membership of the tenant and cover all its companies, inactive ones too. They take the same filters and show the same fields, never private data:
+
+- `GET /my/employees`: the caller's own employee records
+- `GET /my/team`: employees whose direct manager is the caller, through an active employee record; not the reports of reports
 
 Private data needs the plugin `employees` (Employee Management), which new tenants have switched on in their first company, and two-factor login. Each employee has at most one record, and its `id` is the employee's id.
 
-- `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`.
+- `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. `PATCH` also needs `.read`, because it answers with the whole record. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`.
+- `GET /my/employees/{id}/private`: the caller's own private data, read only, no permission needed. 404 for anyone else's record, also for the direct manager.
 
 ## Plugins
 

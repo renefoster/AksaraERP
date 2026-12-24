@@ -35,6 +35,8 @@ func Conflict(code, msg string) error {
 	return &Error{Status: http.StatusConflict, Code: code, Message: msg}
 }
 
+var errNeedsMFA = &Error{Status: http.StatusForbidden, Code: "mfa_required", Message: "private data needs two-factor login; switch it on in your account"}
+
 // Fields collects validation messages per input field.
 type Fields map[string]string
 

@@ -59,14 +59,23 @@ func Enter(ctx context.Context, tx pgx.Tx, to Context, value string) error {
 	_, err := tx.Exec(ctx, `
 		SELECT set_config(c, CASE WHEN c = $1 THEN $2 ELSE '' END, true)
 		FROM unnest(ARRAY['app.tenant_id', 'app.account_id', 'app.email', 'app.tenant_slug',
-		                  'app.domain', 'app.site', 'app.worker', 'app.company_id']) c`, string(to), value)
+		                  'app.domain', 'app.site', 'app.worker', 'app.company_id', 'app.all_companies']) c`, string(to), value)
 	return err
 }
 
 // EnterCompany narrows the current context to one company, which opens the tables that
 // use isolate_company. Call it after the check that the caller may enter. Enter clears it.
 func EnterCompany(ctx context.Context, tx pgx.Tx, companyID string) error {
-	_, err := tx.Exec(ctx, `SELECT set_config('app.company_id', $1, true)`, companyID)
+	_, err := tx.Exec(ctx, `SELECT set_config('app.company_id', $1, true), set_config('app.all_companies', '', true)`, companyID)
+	return err
+}
+
+// OpenCompanies opens, read only, the tables with a policy all_companies for every company of
+// the current tenant. The caller's permissions are not checked, so the query itself must
+// limit the rows to what the caller may see. Enter and EnterCompany clear it.
+// A rolled-back savepoint restores it, so do not call EnterCompany in a nested transaction after this.
+func OpenCompanies(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('app.all_companies', 'on', true)`)
 	return err
 }
 

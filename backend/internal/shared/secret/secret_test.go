@@ -38,4 +38,11 @@ func TestSeal(t *testing.T) {
 	if _, err := Open(b, "row 1"); err == nil {
 		t.Fatal("opened an unknown version")
 	}
+	text := Text("private")
+	if v, err := text.Value(); v != nil || err == nil {
+		t.Fatalf("a Text without a place was written: %v", v)
+	}
+	if unbound, _ := Seal(plain, ""); text.Scan(unbound) == nil || text != "private" {
+		t.Fatal("a Text without a place was read")
+	}
 }

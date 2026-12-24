@@ -9,7 +9,6 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"errors"
-	"fmt"
 )
 
 // version is the first byte of every sealed value and names the key it was made with.
@@ -75,17 +74,13 @@ func Fingerprint(data []byte) ([]byte, error) {
 
 // Text is a string that is encrypted in the database. Use it for a bytea column in a record
 // of a crud.Store, or *Text when the column may be NULL. Such a column cannot be searched,
-// filtered, sorted or unique, and it is not bound to its row as Seal with a place is.
+// filtered, sorted or unique. The store seals each value for its table, column, tenant and
+// record id, so a value copied to any other place is refused. Text does not know its place,
+// so every other way to write or read it fails; use Seal and Open there.
 type Text string
 
-func (t Text) Value() (driver.Value, error) { return Seal([]byte(t), "") }
+var errNoPlace = errors.New("secret: a Text can only be stored and read by a crud.Store")
 
-func (t *Text) Scan(src any) error {
-	sealed, ok := src.([]byte)
-	if !ok {
-		return fmt.Errorf("secret: cannot read %T, the column must be bytea", src)
-	}
-	plain, err := Open(sealed, "")
-	*t = Text(plain)
-	return err
-}
+func (Text) Value() (driver.Value, error) { return nil, errNoPlace }
+
+func (*Text) Scan(any) error { return errNoPlace }

@@ -578,6 +578,8 @@ func TestUnclearRoutesPanic(t *testing.T) {
 		{Method: "GET", Path: "/b/{company}", Permission: "x.read"},
 		{Method: "GET", Path: "/v1/sites/{domain}/x", Scope: api.Site}, // not from a plugin
 		{Method: "POST", Path: "/d", Scope: api.Account, NeedsKey: true},
+		{Method: "GET", Path: "/e", Scope: api.Account, NeedsMFA: true},
+		{Method: "GET", Path: "/f", Permission: "x.read", CompanyOf: func(*api.Ctx) (string, error) { return "", nil }},
 	} {
 		func() {
 			defer func() {
@@ -594,6 +596,7 @@ func TestUnclearPluginRoutesPanic(t *testing.T) {
 	for _, register := range []func(*api.Router){
 		func(r *api.Router) { r.Public("GET /x", nil) },
 		func(r *api.Router) { r.Handle(api.Route{Method: "GET", Path: "/c", Permission: "x.read"}) },
+		func(r *api.Router) { r.Handle(api.Route{Method: "GET", Path: "/d", Scope: api.Member}) },
 		func(r *api.Router) {
 			r.Handle(api.Route{Method: "POST", Path: "/v1/sites/{domain}/x", Scope: api.Site})
 		},
