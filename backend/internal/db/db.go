@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"io/fs"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +28,30 @@ const (
 	Worker     Context = "app.worker"      // "on": the event queue, old idempotency keys, and which companies use a plugin, of all tenants
 	tenantSlug Context = "app.tenant_slug" // the tenant with this slug
 )
+
+// apiLimits stop one stuck request from holding a connection that others wait for.
+var apiLimits = map[string]string{
+	"lock_timeout":                        "5s",
+	"statement_timeout":                   "30s",
+	"idle_in_transaction_session_timeout": "60s",
+}
+
+// NewAPIPool connects with apiLimits; a value set in the url wins. Migrations and operator
+// commands may take longer, so they use pgxpool.New.
+func NewAPIPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	params := config.ConnConfig.RuntimeParams
+	for name, value := range apiLimits {
+		// The url can also set it as options=-c name=value.
+		if params[name] == "" && !strings.Contains(params["options"], name) {
+			params[name] = value
+		}
+	}
+	return pgxpool.NewWithConfig(ctx, config)
+}
 
 // Enter gives tx exactly one context and clears the others, so the rights of two
 // contexts never add up. It ends with the transaction.

@@ -18,8 +18,10 @@ func Open() (owner, app *pgxpool.Pool) {
 	if host == "" {
 		host = "127.0.0.1:5435"
 	}
-	owner = connect(ctx, "postgres://erp_owner:dev@"+host+"/erp_test")
-	app = connect(ctx, "postgres://erp_app:dev@"+host+"/erp_test")
+	owner, err := pgxpool.New(ctx, "postgres://erp_owner:dev@"+host+"/erp_test")
+	must(err)
+	app, err = db.NewAPIPool(ctx, "postgres://erp_app:dev@"+host+"/erp_test")
+	must(err)
 	lock, err := owner.Acquire(ctx) // never released
 	must(err)
 	_, err = lock.Exec(ctx, `SELECT pg_advisory_lock(1)`)
@@ -28,12 +30,6 @@ func Open() (owner, app *pgxpool.Pool) {
 	must(err)
 	must(db.Migrate(ctx, owner))
 	return owner, app
-}
-
-func connect(ctx context.Context, url string) *pgxpool.Pool {
-	pool, err := pgxpool.New(ctx, url)
-	must(err)
-	return pool
 }
 
 func must(err error) {

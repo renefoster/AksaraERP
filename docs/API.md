@@ -13,6 +13,7 @@ JSON over HTTP, base path `/v1`. Send `Authorization: Bearer <token>` on every c
   - 403 `forbidden`, `not_a_member`, `tenant_suspended`, `plugin_disabled`, `wrong_credentials`, `mfa_required` (private data without two-factor login)
   - 409 `duplicate`, `in_use`, `already_member`, `last_owner`, `builtin_role`, `owner_scope`, `plugin_required`, `company_inactive`, `changed`, `key_reused`, `key_expired`, `mfa_enabled`, `mfa_not_started`
   - 422 `invalid` (see `fields`) or `invalid_reference`; 428 `version_required`
+  - 503 `busy`: a lock, a query or the whole request took too long. Wait the seconds in `Retry-After`, then send it again; writes with the same `Idempotency-Key`, because in the rare case that time ran out during the final commit the change may have been saved.
 - Each request is one database transaction: it succeeds completely or changes nothing.
 
 ## Without a login
