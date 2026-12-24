@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AksaraERP test page</title>
+<style>
+:root { color-scheme: light dark; --bg: #f5f5f3; --card: #fff; --line: #d4d4d0; --muted: #5f5f5a; --bad: #b3261e; --ok: #1d6b34; }
+@media (prefers-color-scheme: dark) { :root { --bg: #17181a; --card: #202124; --line: #3c3f44; --muted: #a8a8a2; --bad: #ff8a80; --ok: #7ddb97; } }
+body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); }
+main { max-width: 62rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.3rem; margin: 0; } h2 { font-size: 1.1rem; margin: 0 0 .5rem; } h3 { font-size: 1rem; margin: 1rem 0 .3rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-top: 1rem; }
+form, .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .4rem 0; }
+label { display: grid; gap: .15rem; font-size: .85rem; color: var(--muted); }
+input, select, button { font: inherit; padding: .3rem .5rem; }
+table { border-collapse: collapse; width: 100%; } th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .3rem .5rem; vertical-align: top; }
+.scroll { overflow-x: auto; }
+#contracts td:nth-child(3), #contracts td:nth-child(4), td:last-child { white-space: nowrap; }
+[hidden] { display: none !important; }
+#note { color: var(--bad); font-weight: 600; margin: .2rem 0; }
+#status { position: sticky; top: 0; z-index: 1; background: var(--card); border: 2px solid var(--line); border-radius: 8px; padding: .5rem .8rem; margin-top: .6rem; min-height: 1.45em; overflow-wrap: anywhere; }
+#status.bad { border-color: var(--bad); color: var(--bad); }
+#status.ok { border-color: var(--ok); color: var(--ok); }
+canvas { display: block; background: #fff; margin: .5rem 0; }
+code { overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+#log { max-height: 20rem; overflow: auto; font: 12px/1.4 ui-monospace, monospace; margin: 0; padding-left: 2.8rem; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>AksaraERP test page</h1>
+<p id="note">Development only. Use made-up data.</p>
+<div id="status" role="status" aria-live="polite"></div>
+
+<section aria-labelledby="h-login">
+<h2 id="h-login">Login</h2>
+<form id="login" method="post">
+  <label>Email <input name="email" type="email" required autocomplete="off"></label>
+  <label>Password <input name="password" type="password" required autocomplete="off"></label>
+  <label id="login-code" hidden>Authenticator code <input name="code" inputmode="numeric" autocomplete="off" size="8"></label>
+  <button>Log in</button>
+</form>
+<div id="session" class="row" hidden>
+  <span>Logged in as <strong id="who"></strong></span>
+  <label id="tenant-box">Tenant <select id="tenant"></select></label>
+  <label id="company-box">Company <select id="company"></select></label>
+  <button id="logout" type="button">Log out</button>
+</div>
+</section>
+
+<div id="app" hidden>
+<section aria-labelledby="h-mfa">
+<h2 id="h-mfa">Two-factor login</h2>
+<p>Status: <strong id="mfa-state"></strong></p>
+<p class="muted">A code works once: wait for a new one before the next step. Five wrong tries lock the account for a while.</p>
+<form id="mfa-start" method="post">
+  <label>Password <input name="password" type="password" required autocomplete="off"></label>
+  <button>Start</button>
+</form>
+<div id="mfa-setup" hidden>
+  <p>Scan with an authenticator app, or enter the key by hand (time-based).</p>
+  <canvas id="qr" role="img" aria-label="QR code for the authenticator app; the same key is written below"></canvas>
+  <p>Key: <code id="secret"></code></p>
+  <form id="mfa-confirm" method="post">
+    <label>Code <input name="code" inputmode="numeric" required autocomplete="off" size="8"></label>
+    <button>Confirm</button>
+  </form>
+</div>
+<form id="mfa-off" method="post" hidden>
+  <label>Password <input name="password" type="password" required autocomplete="off"></label>
+  <label>Code <input name="code" inputmode="numeric" required autocomplete="off" size="8"></label>
+  <button>Switch off</button>
+</form>
+</section>
+
+<section aria-labelledby="h-emp">
+<h2 id="h-emp">Employees</h2>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Position</th><th>Status</th><th>Login linked</th><th></th></tr></thead><tbody id="employees"></tbody></table></div>
+<form id="branch" method="post" hidden>
+  <span>No branch yet.</span>
+  <label>Branch code <input name="code" required value="JKT"></label>
+  <label>Branch name <input name="name" required value="Jakarta"></label>
+  <button>Create branch</button>
+</form>
+<form id="emp-new" method="post">
+  <label>Name <input name="name" required></label>
+  <label>Position <input name="position" required></label>
+  <label>Branch <select name="branch_id" id="branches" required></select></label>
+  <button>Create employee</button>
+</form>
+<div id="person" hidden>
+  <h3 id="person-name" tabindex="-1"></h3>
+  <div class="row">
+    <button type="button" id="p-view">View private data</button>
+    <button type="button" id="p-link">Link to my login</button>
+    <button type="button" id="p-mine">My private data</button>
+  </div>
+  <p id="p-shown"></p>
+  <form id="private" method="post" hidden>
+    <label>ID number <input name="id_number" maxlength="100" autocomplete="off"></label>
+    <label>Bank account <input name="bank_account" maxlength="100" autocomplete="off"></label>
+    <button id="p-save"></button>
+  </form>
+</div>
+</section>
+
+<section aria-labelledby="h-con">
+<h2 id="h-con">Employment contracts</h2>
+<form id="filter" method="post">
+  <label>Ending before <input name="ending_before" type="date"></label>
+  <button>Filter</button>
+  <button type="reset">Show all</button>
+</form>
+<div class="scroll"><table><thead><tr><th>Employee</th><th>Kind</th><th>Start</th><th>End</th><th>Ended early</th><th>Warnings</th><th></th></tr></thead><tbody id="contracts"></tbody></table></div>
+<h3 id="con-title">New contract</h3>
+<form id="contract" method="post">
+  <label>Employee <select name="employee_id" id="con-emp" required></select></label>
+  <label>Kind <select name="kind"><option value="fixed_term">fixed term</option><option value="permanent">permanent</option></select></label>
+  <label>Start <input name="start_date" type="date" required></label>
+  <label>End <input name="end_date" type="date"></label>
+  <button>Create contract</button>
+  <button type="reset">Clear</button>
+</form>
+<form id="end" method="post" hidden>
+  <strong id="end-title"></strong>
+  <label>Last day <input name="ended_on" type="date" required></label>
+  <label>Reason <select name="end_reason"><option>resigned</option><option>mutual_agreement</option><option>dismissed</option><option>deceased</option><option>other</option></select></label>
+  <button>End early</button>
+  <button type="button" id="end-cancel">Cancel</button>
+</form>
+</section>
+</div>
+
+<section aria-labelledby="h-log">
+<h2 id="h-log">Request log</h2>
+<p class="muted">Newest first. Passwords, codes, tokens, keys and links are hidden.</p>
+<ol id="log" tabindex="0" reversed></ol>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const fields = form => Object.fromEntries(new FormData(form));
+
+// Kept in memory only: a reload logs out.
+let token = "", tenant = "", company = "";
+let employees = [], person = null, record = null, extending = null, ending = null;
+
+const HINTS = {
+  mfa_required: "Two-factor login is needed (see the Two-factor login section; at login, enter a code).",
+  duplicate: "This already exists.",
+  plugin_disabled: "The plugin is switched off for this company.",
+  changed: "Someone changed the record. Load it again.",
+};
+
+function say(text, kind) {
+  $("status").textContent = text;
+  $("status").className = kind || "";
+}
+
+const SECRET = /password|code|token|secret|url/;
+// error.code is the answer's reason, not a secret, so errors stay whole.
+const redact = v => JSON.stringify(v, (k, x) => k !== "error" && SECRET.test(k) && typeof x === "string" ? "***" : x);
+function logLine(method, path, status, sent, answer) {
+  const show = v => v === undefined ? "" : v && v.error ? JSON.stringify(v) : redact(v);
+  const li = document.createElement("li");
+  li.textContent = `${method} /v1${path} ${show(sent)} -> ${status} ${show(answer)}`;
+  $("log").prepend(li);
+}
+
+async function api(method, path, body, version) {
+  const headers = {};
+  if (token) headers.Authorization = "Bearer " + token;
+  if (tenant) headers["X-Tenant-ID"] = tenant;
+  if (version) headers["If-Match"] = version;
+  if (tenant && method !== "GET") headers["Idempotency-Key"] = crypto.randomUUID();
+  const res = await fetch("/v1" + path, { method, headers, body: body && JSON.stringify(body) });
+  const text = await res.text();
+  let data;
+  try { data = text ? JSON.parse(text) : undefined; } catch { data = text; }
+  logLine(method, path, res.status, body, data);
+  if (res.ok) return data;
+  const e = (data && data.error) || { code: "http_" + res.status, message: "unexpected answer" };
+  if (res.status === 401 && e.code === "unauthorized" && token) reset();
+  throw Object.assign(new Error(e.message), { code: e.code, status: res.status, fields: e.fields });
+}
+
+// run shows the outcome of one action in the status line.
+async function run(action, done) {
+  say("Working...");
+  try {
+    await action();
+    say(done || "", done ? "ok" : "");
+  } catch (e) {
+    if (!e.code) { say("Request failed: " + e.message, "bad"); return; }
+    const why = e.fields ? " " + Object.entries(e.fields).map(f => f.join(": ")).join("; ") : "";
+    say(`${e.status} ${e.code}: ${e.message}.${why} ${HINTS[e.code] || ""}`, "bad");
+  }
+}
+
+function onSubmit(id, action, done) {
+  $(id).addEventListener("submit", ev => {
+    ev.preventDefault();
+    const button = ev.submitter || $(id).querySelector("button");
+    button.disabled = true;
+    run(() => action(fields($(id))), done).finally(() => button.disabled = false);
+  });
+}
+const onClick = (id, action, done) => $(id).addEventListener("click", () => run(action, done));
+
+function el(tag, text) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function button(text, label, action) {
+  const b = el("button", text);
+  b.type = "button";
+  b.setAttribute("aria-label", label);
+  b.addEventListener("click", action);
+  return b;
+}
+function row(cells) {
+  const tr = el("tr");
+  for (const c of cells) {
+    const td = el("td");
+    td.append(...[].concat(c));
+    tr.append(td);
+  }
+  return tr;
+}
+function options(select, items, label) {
+  const old = select.value;
+  select.replaceChildren(...items.map(x => new Option(label(x), x.id)));
+  if (items.some(x => x.id === old)) select.value = old;
+}
+
+// Login, tenant, company
+
+function clearPrivate() {
+  person = record = null;
+  $("person").hidden = $("private").hidden = true;
+  $("p-shown").textContent = "";
+  $("private").reset();
+}
+function clearSetup() {
+  $("mfa-setup").hidden = true;
+  $("secret").textContent = "";
+  $("qr").width = $("qr").height = 0;
+}
+function reset() {
+  token = tenant = company = "";
+  employees = [];
+  clearPrivate();
+  clearSetup();
+  for (const f of document.querySelectorAll("form")) f.reset();
+  for (const id of ["employees", "contracts", "branches", "con-emp", "tenant", "company"]) $(id).replaceChildren();
+  $("login").hidden = false;
+  $("session").hidden = $("app").hidden = $("login-code").hidden = true;
+}
+
+onSubmit("login", async f => {
+  const body = { email: f.email, password: f.password };
+  if (f.code) body.code = f.code;
+  try {
+    token = (await api("POST", "/auth/login", body)).token;
+  } catch (e) {
+    if (e.code === "mfa_required") {
+      $("login-code").hidden = false;
+      $("login").elements.code.focus();
+    }
+    $("login").elements.code.value = "";
+    throw e;
+  }
+  $("login").reset();
+  $("login").hidden = true;
+  $("session").hidden = $("app").hidden = false;
+  await loadMe();
+  const tenants = (await api("GET", "/me/tenants")).data.filter(t => t.active);
+  options($("tenant"), tenants, t => t.name);
+  $("tenant-box").hidden = tenants.length < 2;
+  await useTenant();
+}, "Logged in.");
+
+onClick("logout", async () => {
+  try { await api("POST", "/auth/logout"); } finally { reset(); }
+}, "Logged out.");
+
+async function useTenant() {
+  tenant = $("tenant").value;
+  company = "";
+  const list = tenant ? (await api("GET", "/companies?limit=200")).data : [];
+  options($("company"), list, c => c.name);
+  $("company-box").hidden = list.length < 2;
+  await useCompany();
+}
+async function useCompany() {
+  company = $("company").value;
+  clearPrivate();
+  clearContractForms();
+  $("employees").replaceChildren();
+  $("contracts").replaceChildren();
+  if (!company) return;
+  await loadEmployees();
+  await loadContracts();
+}
+$("tenant").addEventListener("change", () => run(useTenant));
+$("company").addEventListener("change", () => run(useCompany));
+
+// Two-factor
+
+async function loadMe() {
+  const me = await api("GET", "/me");
+  $("who").textContent = me.email;
+  $("mfa-state").textContent = me.mfa ? "on" : "off";
+  $("mfa-start").hidden = me.mfa;
+  $("mfa-off").hidden = !me.mfa;
+}
+
+onSubmit("mfa-start", async f => {
+  const got = await api("POST", "/me/mfa", f);
+  $("mfa-start").reset();
+  $("mfa-setup").hidden = false;
+  $("secret").textContent = got.secret;
+  $("qr").hidden = !drawQR($("qr"), got.url);
+}, "Add the key to your app, then confirm with its code.");
+
+onSubmit("mfa-confirm", async f => {
+  try { await api("POST", "/me/mfa/confirm", f); } finally { $("mfa-confirm").reset(); }
+  clearSetup();
+  await loadMe();
+}, "Two-factor login is on.");
+
+onSubmit("mfa-off", async f => {
+  try { await api("POST", "/me/mfa/disable", f); } finally { $("mfa-off").reset(); }
+  clearPrivate();
+  await loadMe();
+}, "Two-factor login is off.");
+
+// Employees
+
+const base = () => `/companies/${company}`;
+const nameOf = id => (employees.find(e => e.id === id) || {}).name || id;
+
+async function loadEmployees() {
+  // shortcut: first 200 rows only, add paging if a trial company ever has more.
+  employees = (await api("GET", base() + "/employees?limit=200")).data;
+  const branches = (await api("GET", base() + "/branches?limit=200")).data;
+  options($("branches"), branches, b => b.name);
+  $("branch").hidden = branches.length > 0;
+  $("emp-new").hidden = branches.length === 0;
+  options($("con-emp"), employees, e => e.name);
+  $("employees").replaceChildren(...employees.map(e => row([e.name, e.position, e.status, e.member_id ? "yes" : "no",
+    button("Select", "Select " + e.name, () => select(e))])));
+}
+
+function select(e) {
+  clearPrivate();
+  person = e;
+  $("person").hidden = false;
+  $("person-name").textContent = e.name;
+  $("person-name").focus();
+}
+
+onSubmit("branch", async f => {
+  await api("POST", base() + "/branches", f);
+  await loadEmployees();
+}, "Branch created.");
+
+onSubmit("emp-new", async f => {
+  await api("POST", base() + "/employees", f);
+  $("emp-new").reset();
+  await loadEmployees();
+}, "Employee created.");
+
+const describe = p => `ID number: ${p.id_number ?? "(none)"}. Bank account: ${p.bank_account ?? "(none)"}.`;
+function showPrivate(p) {
+  record = p;
+  $("p-shown").textContent = p ? describe(p) : "No private data yet.";
+  $("private").hidden = false;
+  $("private").elements.id_number.value = (p && p.id_number) || "";
+  $("private").elements.bank_account.value = (p && p.bank_account) || "";
+  $("p-save").textContent = p ? "Save changes" : "Create private data";
+}
+const privatePath = () => `${base()}/employees/${person.id}/private`;
+
+onClick("p-view", async () => {
+  $("private").hidden = true;
+  $("p-shown").textContent = "";
+  try {
+    showPrivate(await api("GET", privatePath()));
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    showPrivate(null);
+  }
+});
+
+onSubmit("private", async f => {
+  const body = { id_number: f.id_number || null, bank_account: f.bank_account || null };
+  showPrivate(await api(record ? "PATCH" : "POST", privatePath(), body, record && record.updated_at));
+}, "Private data saved.");
+
+onClick("p-link", async () => {
+  const me = await api("GET", "/access");
+  const path = `${base()}/employees/${person.id}`;
+  const seen = await api("GET", path);
+  await api("PATCH", path, { member_id: me.member_id }, seen.updated_at);
+  const id = person.id;
+  await loadEmployees();
+  select(employees.find(e => e.id === id));
+}, "Linked to your login.");
+
+onClick("p-mine", async () => {
+  $("private").hidden = true;
+  $("p-shown").textContent = "";
+  const p = await api("GET", `/my/employees/${person.id}/private`);
+  $("p-shown").textContent = "Read as the person. " + describe(p);
+});
+
+// Contracts
+
+function clearContractForms() {
+  $("contract").reset();
+  $("end").reset();
+  $("end").hidden = true;
+  ending = null;
+}
+$("contract").addEventListener("reset", () => {
+  extending = null;
+  $("con-title").textContent = "New contract";
+});
+
+async function loadContracts() {
+  const before = $("filter").elements.ending_before.value;
+  const list = (await api("GET", base() + "/employment-contracts?limit=200" + (before ? "&ending_before=" + encodeURIComponent(before) : ""))).data;
+  $("contracts").replaceChildren(...list.map(k => {
+    const name = `${nameOf(k.employee_id)}, from ${k.start_date}`;
+    const actions = [];
+    if (!k.ended_on) {
+      if (k.kind === "fixed_term") actions.push(button("Extend", "Extend contract of " + name, () => extend(k, name)), " ");
+      actions.push(button("End early", "End early the contract of " + name, () => {
+        ending = k;
+        $("end").hidden = false;
+        $("end-title").textContent = name;
+        $("end").elements.ended_on.focus();
+      }));
+    }
+    return row([nameOf(k.employee_id), k.kind + (k.extends_id ? " (extension)" : ""), k.start_date, k.end_date || "",
+      k.ended_on ? `${k.ended_on} (${k.end_reason})` : "", (k.warnings || []).join(", "), actions]);
+  }));
+  if (!list.length) $("contracts").append(row(["No contracts."]));
+}
+
+function extend(k, name) {
+  $("contract").reset();
+  extending = k.id;
+  $("con-title").textContent = "Extension of " + name;
+  const f = $("contract").elements;
+  f.employee_id.value = k.employee_id;
+  f.kind.value = "fixed_term";
+  const next = new Date(k.end_date + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  f.start_date.value = next.toISOString().slice(0, 10);
+  f.end_date.focus();
+}
+
+onSubmit("filter", () => loadContracts());
+$("filter").addEventListener("reset", () => setTimeout(() => run(loadContracts)));
+
+onSubmit("contract", async f => {
+  if (!f.end_date) delete f.end_date;
+  if (extending) f.extends_id = extending;
+  const made = await api("POST", base() + "/employment-contracts", f);
+  $("contract").reset();
+  await loadContracts();
+  // Set here so that the warnings are not overwritten by a plain "created".
+  if (made.warnings && made.warnings.length) throw Object.assign(new Error("contract saved, with warnings"), { code: made.warnings.join(", "), status: 201 });
+}, "Contract created.");
+
+onSubmit("end", async f => {
+  await api("PATCH", `${base()}/employment-contracts/${ending.id}`, f, ending.updated_at);
+  clearContractForms();
+  await loadContracts();
+}, "Contract ended.");
+$("end-cancel").addEventListener("click", clearContractForms);
+
+// QR code, fixed to version 6, level L, byte mode: 41x41 modules, at most 134 bytes.
+
+function qrCodewords(bytes) {
+  const bits = [];
+  const push = (value, n) => { for (let i = n - 1; i >= 0; i--) bits.push(value >>> i & 1); };
+  push(4, 4);
+  push(bytes.length, 8);
+  for (const b of bytes) push(b, 8);
+  push(0, Math.min(4, 136 * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+  for (let pad = 0xec; data.length < 136; pad ^= 0xec ^ 0x11) data.push(pad);
+
+  // Reed-Solomon over GF(256), 18 check bytes per block.
+  const mul = (a, b) => {
+    let r = 0;
+    for (let i = 7; i >= 0; i--) r = (r << 1) ^ ((r >>> 7) * 0x11d) ^ ((b >>> i & 1) * a);
+    return r;
+  };
+  let gen = [1];
+  for (let i = 0, root = 1; i < 18; i++, root = mul(root, 2)) {
+    const next = [...gen, 0];
+    gen.forEach((g, j) => next[j + 1] ^= mul(g, root));
+    gen = next;
+  }
+  const check = block => {
+    const rem = new Array(18).fill(0);
+    for (const b of block) {
+      const factor = b ^ rem.shift();
+      rem.push(0);
+      for (let i = 0; i < 18; i++) rem[i] ^= mul(gen[i + 1], factor);
+    }
+    return rem;
+  };
+  const blocks = [data.slice(0, 68), data.slice(68)];
+  const checks = blocks.map(check);
+  const out = [];
+  for (let i = 0; i < 68; i++) out.push(blocks[0][i], blocks[1][i]);
+  for (let i = 0; i < 18; i++) out.push(checks[0][i], checks[1][i]);
+  return out;
+}
+
+// qrModules returns rows of booleans (true is dark), or null when the text is too long.
+function qrModules(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > 134) return null;
+  const size = 41;
+  const dark = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fixed = dark.map(r => r.slice());
+  const set = (x, y, on) => { dark[y][x] = !!on; fixed[y][x] = true; };
+
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  const square = (cx, cy, r, light) => {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, !light.includes(Math.max(Math.abs(dx), Math.abs(dy))));
+    }
+  };
+  square(3, 3, 4, [2, 4]);
+  square(size - 4, 3, 4, [2, 4]);
+  square(3, size - 4, 4, [2, 4]);
+  square(34, 34, 2, [1]);
+
+  // Format information: level L (01), mask 0, with its BCH check bits.
+  // shortcut: always mask 0 instead of scoring all eight; score them if a phone app struggles to scan.
+  const info = 0b01000;
+  let rem = info;
+  for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+  const format = ((info << 10) | rem) ^ 0x5412;
+  const bit = i => (format >>> i) & 1;
+  for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+  set(8, 7, bit(6));
+  set(8, 8, bit(7));
+  set(7, 8, bit(8));
+  for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+  for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+  for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+  set(8, size - 8, true);
+
+  // Data in two-module columns from the right, going up and down; the 7 remainder bits stay 0.
+  const words = qrCodewords(bytes);
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const up = ((right + 1) & 2) === 0;
+    for (let v = 0; v < size; v++) {
+      const y = up ? size - 1 - v : v;
+      for (const x of [right, right - 1]) {
+        if (fixed[y][x]) continue;
+        const on = i < words.length * 8 && (words[i >>> 3] >>> (7 - (i & 7))) & 1;
+        i++;
+        dark[y][x] = Boolean(on) !== ((x + y) % 2 === 0); // mask 0
+      }
+    }
+  }
+  return dark;
+}
+
+// drawQR draws dark on white in both themes, with the quiet zone of 4 modules.
+function drawQR(canvas, text) {
+  const m = qrModules(text);
+  if (!m) return false;
+  const scale = 5, quiet = 4;
+  canvas.width = canvas.height = (m.length + 2 * quiet) * scale;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = "#000";
+  m.forEach((r, y) => r.forEach((on, x) => on && g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale)));
+  return true;
+}
+</script>
+</body>
+</html>
