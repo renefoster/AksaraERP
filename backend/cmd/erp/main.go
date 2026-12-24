@@ -60,7 +60,7 @@ func run(ctx context.Context, args []string) error {
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	pool, err := connect(ctx, "MIGRATE_DATABASE_URL")
+	pool, err := connect(ctx, "MIGRATE_DATABASE_URL", pgxpool.New)
 	if err != nil {
 		return err
 	}
@@ -93,19 +93,19 @@ func run(ctx context.Context, args []string) error {
 	return errors.New(usage)
 }
 
-func connect(ctx context.Context, env string) (*pgxpool.Pool, error) {
+func connect(ctx context.Context, env string, open func(context.Context, string) (*pgxpool.Pool, error)) (*pgxpool.Pool, error) {
 	url := os.Getenv(env)
 	if url == "" {
 		return nil, fmt.Errorf("%s is not set", env)
 	}
-	return pgxpool.New(ctx, url)
+	return open(ctx, url)
 }
 
 func serve(ctx context.Context) error {
 	if err := secret.SetKey(os.Getenv("DATA_KEY")); err != nil {
 		return fmt.Errorf("DATA_KEY: %w", err)
 	}
-	pool, err := connect(ctx, "DATABASE_URL")
+	pool, err := connect(ctx, "DATABASE_URL", db.NewAPIPool)
 	if err != nil {
 		return err
 	}
