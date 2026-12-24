@@ -81,7 +81,9 @@ For every change, confirm:
 - [ ] PATCH uses `If-Match` unless the route is documented as an exception.
 - [ ] Writes use `Idempotency-Key` when the API contract requires it.
 - [ ] Financial values use decimal/numeric types, never float.
-- [ ] Sensitive values use `secret.Text` and a `sensitive.*` entity.
+- [ ] Sensitive values use `secret.Text` and a `sensitive.*` entity, the column (and any
+      hash of it) is in `db.Encrypted` or added with `db.RegisterEncrypted`, and its table
+      has the `maintenance` policy.
 - [ ] Audit changes include safe values and never encrypted/private contents.
 - [ ] Tests cover success, validation, rollback, retry and isolation.
 - [ ] API and architecture docs match the implementation.

@@ -53,13 +53,17 @@ func NewAPIPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
+// Maintenance "on" opens the encrypted columns of every tenant and account, for erp reencrypt.
+// The policies name the table owner, so the API role sees nothing in this context.
+const Maintenance Context = "app.maintenance"
+
 // Enter gives tx exactly one context and clears the others, so the rights of two
 // contexts never add up. It ends with the transaction.
 func Enter(ctx context.Context, tx pgx.Tx, to Context, value string) error {
 	_, err := tx.Exec(ctx, `
 		SELECT set_config(c, CASE WHEN c = $1 THEN $2 ELSE '' END, true)
 		FROM unnest(ARRAY['app.tenant_id', 'app.account_id', 'app.email', 'app.tenant_slug',
-		                  'app.domain', 'app.site', 'app.worker', 'app.company_id', 'app.all_companies']) c`, string(to), value)
+		                  'app.domain', 'app.site', 'app.worker', 'app.maintenance', 'app.company_id', 'app.all_companies']) c`, string(to), value)
 	return err
 }
 

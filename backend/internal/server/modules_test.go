@@ -414,3 +414,25 @@ func TestPublicSite(t *testing.T) {
 	visitor.wantError(404, "not_found", "GET", path+"/pages", nil)
 	visitor.wantError(429, "rate_limited", "GET", path+"/pages", nil)
 }
+
+// docs/KEY-ROTATION.md: a retry after the data key was replaced gets the saved answer while
+// the old key is loaded, and a clean refusal once it is gone; it never runs twice.
+func TestSendingAgainAfterTheKeyIsReplaced(t *testing.T) {
+	tn := newTenant(t)
+	tn.enable(tn.company, "base", "extra")
+	path := "/v1/companies/" + tn.company + "/base"
+	first := tn.callWith(key("rotate"), 201, "POST", path, obj{"amount": 1})
+
+	dropOld := replaceKey(t)
+	again := tn.callWith(key("rotate"), 201, "POST", path, obj{"amount": 1})
+	if first["id"] != again["id"] {
+		t.Fatalf("a different answer: %v, %v", first, again)
+	}
+	tn.callWith(key("rotate"), 409, "POST", path, obj{"amount": 2}) // still compared with the old fingerprint
+
+	dropOld()
+	if out := tn.callWith(key("rotate"), 409, "POST", path, obj{"amount": 1}); out["error"].(obj)["code"] != "key_expired" {
+		t.Fatal(out)
+	}
+	tn.wantRows("fake_sales", 1)
+}
