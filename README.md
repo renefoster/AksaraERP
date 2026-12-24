@@ -21,6 +21,9 @@ go run ./cmd/erp create-tenant -slug demo -name Demo -owner-email you@example.co
 go run ./cmd/erp serve          # http://127.0.0.1:8080/healthz
 ```
 
+Backups and restores: [docs/BACKUP.md](docs/BACKUP.md). Replacing `DATA_KEY`:
+[docs/KEY-ROTATION.md](docs/KEY-ROTATION.md).
+
 ## CI
 
 GitHub Actions runs on every pull request and branch push. It uses the Go
