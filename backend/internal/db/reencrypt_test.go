@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -198,6 +199,66 @@ func TestReencrypt(t *testing.T) {
 		err := tx.QueryRow(ctx, `SELECT get_byte(secret, 0) FROM account_mfa WHERE account_id = $1`, accounts[1]).Scan(&v)
 		if err == nil && v != 2 {
 			t.Errorf("the damaged value changed to version %d", v)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without the maintenance policy the encrypted tables look empty, and a run would report
+// that nothing needs the old key. It must refuse instead and change nothing.
+func TestReencryptRefusesWithoutTheMaintenancePolicy(t *testing.T) {
+	ctx := t.Context()
+	one := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	two := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	if err := secret.SetKey(one); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { secret.SetKey(one) })
+
+	email := "no-policy@example.com"
+	var account string
+	err := db.With(ctx, owner, db.Email, email, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO accounts (email, name) VALUES ($1, 'P') RETURNING id::text`, email).Scan(&account)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := secret.Seal([]byte("totp"), "account_mfa:"+account)
+	err = db.With(ctx, owner, db.Account, account, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO account_mfa (account_id, secret) VALUES ($1, $2)`, account, sealed)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := owner.Exec(ctx, `DROP POLICY maintenance ON account_mfa`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, err := owner.Exec(context.Background(),
+			`CREATE POLICY maintenance ON account_mfa TO erp_owner USING (current_setting('app.maintenance', true) = 'on')`)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	if err := secret.SetKeys(two, 2, "1:"+one); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		results, err := db.Reencrypt(ctx, owner, dryRun, 100)
+		if err == nil || !strings.Contains(err.Error(), "account_mfa") || len(results) != 0 {
+			t.Fatalf("dry run %v: want a refusal that names account_mfa, got %v (%v)", dryRun, err, results)
+		}
+	}
+	err = db.With(ctx, owner, db.Account, account, func(tx pgx.Tx) error {
+		var got []byte
+		err := tx.QueryRow(ctx, `SELECT secret FROM account_mfa WHERE account_id = $1`, account).Scan(&got)
+		if err == nil && !bytes.Equal(got, sealed) {
+			t.Error("the value changed")
 		}
 		return err
 	})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,9 @@ func Reencrypt(ctx context.Context, pool *pgxpool.Pool, dryRun bool, batch int) 
 	if batch < 1 {
 		batch = 500
 	}
+	if err := CanReachEncrypted(ctx, pool); err != nil {
+		return nil, err
+	}
 	var results []ReencryptResult
 	for _, c := range Encrypted {
 		r := ReencryptResult{Name: c.Table + "." + c.Column}
@@ -112,6 +116,44 @@ func Reencrypt(ctx context.Context, pool *pgxpool.Pool, dryRun bool, batch int) 
 		results = append(results, r)
 	}
 	return results, nil
+}
+
+// CanReachEncrypted fails unless the connected role sees every row of the tables in
+// Encrypted and Fingerprints: through a maintenance policy that applies to it, or because it
+// bypasses Row Level Security. Without it the tables only look empty, and a key replacement
+// would seem finished while values still need the old key.
+func CanReachEncrypted(ctx context.Context, pool *pgxpool.Pool) error {
+	tables := []string{}
+	for _, c := range Encrypted {
+		tables = append(tables, c.Table)
+	}
+	for _, name := range Fingerprints {
+		table, _, _ := strings.Cut(name, ".")
+		tables = append(tables, table)
+	}
+	slices.Sort(tables)
+	rows, err := pool.Query(ctx, `
+		SELECT t FROM unnest($1::text[]) t
+		WHERE NOT EXISTS (
+			SELECT 1 FROM pg_roles r WHERE r.rolname = current_user AND (r.rolsuper OR r.rolbypassrls))
+		  AND NOT EXISTS (
+			SELECT 1 FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+			WHERE c.relnamespace = 'public'::regnamespace AND c.relname = t AND p.polname = 'maintenance'
+			  AND (0 = ANY (p.polroles) OR EXISTS (
+				SELECT 1 FROM pg_roles r WHERE r.rolname = current_user AND r.oid = ANY (p.polroles))))`,
+		slices.Compact(tables))
+	if err != nil {
+		return err
+	}
+	missing, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("cannot see the rows of %s: no maintenance policy for this role; run erp migrate first, and connect as the table owner (MIGRATE_DATABASE_URL)",
+			strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func versions(ctx context.Context, pool *pgxpool.Pool, table, version, column string) (map[byte]int, error) {

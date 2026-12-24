@@ -167,6 +167,9 @@ func reencrypt(ctx context.Context, pool *pgxpool.Pool, dryRun bool, batch int) 
 		return err
 	}
 	results, err := db.Reencrypt(ctx, pool, dryRun, batch)
+	if err != nil && len(results) == 0 {
+		return err // nothing was looked at, e.g. the tables cannot be reached
+	}
 	verb := "re-encrypted"
 	if dryRun {
 		verb = "would re-encrypt"

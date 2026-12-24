@@ -32,6 +32,9 @@ lists the encrypted columns and their hashes; plugins add theirs with
 1. Make the new key and store it where the old one is kept, never in the database or its
    backups: `openssl rand -base64 32`. Its version is the old version plus one.
 2. Take a backup (docs/BACKUP.md) and keep the old key with it.
+   Run `erp migrate` with the code you will use for the replacement. `erp reencrypt` reaches
+   the encrypted rows of every tenant only through the `maintenance` policies of migration
+   00009; without them it stops with an error and changes nothing.
 3. Restart every `erp serve` with the new settings at the same moment:
    `DATA_KEY=<new>`, `DATA_KEY_VERSION=<n>`, `DATA_OLD_KEYS=<n-1>:<old>`.
    From now on new values use the new key and old values stay readable.
