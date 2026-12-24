@@ -1,0 +1,132 @@
+/*
+ * AksaraERP design tokens. The approved look (Rene, 2026-12-24); rules in docs/DESIGN.md.
+ * Components use these names, never raw hex values. Tailwind reads them through @theme.
+ */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --ground: #f6f7f9; /* page */
+  --surface: #ffffff; /* cards, sidebar, top bar, fields */
+  --subtle: #f6f7f9; /* boxes inside a card, hover */
+  --selected: #e8e9ed; /* current menu item */
+  --track: #e7e8ec; /* the empty part of a bar */
+  --notice: #fef0e8; /* a change that is not saved yet */
+
+  /* Text and lines */
+  --ink: #202125;
+  --ink-soft: #5f656d;
+  --line: #e8eaee; /* decorative: card borders, table rows */
+  --edge: #868c94; /* borders of fields and buttons */
+
+  /* Actions */
+  --action: #0c4b5c;
+  --on-action: #ffffff;
+  --disc: #202125; /* round quick actions */
+  --on-disc: #ff8a4f;
+
+  /* Meaning */
+  --attention: #f26522; /* fills only: needs attention soon */
+  --on-attention: #16181b;
+  --attention-text: #b8430a; /* text and icons */
+  --problem: #c30d10; /* text: wrong, over budget */
+  --problem-fill: #c30d10;
+  --on-problem: #ffffff;
+  --draft: #f4b706; /* dot, always next to a word */
+  --posted: #04a64d; /* dot, always next to a word */
+
+  /* Charts, in this order */
+  --chart-1: #0c4b5c;
+  --on-chart-1: #ffffff;
+  --chart-2: #f26522;
+  --chart-3: #f4b706;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ground: #0f1316;
+  --surface: #171c20;
+  --subtle: #1e2429;
+  --selected: #283036;
+  --track: #2c343a;
+  --notice: #33231a;
+
+  --ink: #f0f2f4;
+  --ink-soft: #a7aeb6;
+  --line: #2a3137;
+  --edge: #757d86;
+
+  --action: #f0f2f4;
+  --on-action: #171c20;
+  --disc: #0b0e10;
+
+  --attention: #e8662a;
+  --attention-text: #ff9d6b;
+  --problem: #ff8f8a;
+  --posted: #2bc273;
+
+  --chart-1: #1f8fb0;
+  --on-chart-1: #0f1316;
+  --chart-2: #e8662a;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-selected: var(--selected);
+  --color-track: var(--track);
+  --color-notice: var(--notice);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-action: var(--action);
+  --color-on-action: var(--on-action);
+  --color-disc: var(--disc);
+  --color-on-disc: var(--on-disc);
+  --color-attention: var(--attention);
+  --color-on-attention: var(--on-attention);
+  --color-attention-text: var(--attention-text);
+  --color-problem: var(--problem);
+  --color-problem-fill: var(--problem-fill);
+  --color-on-problem: var(--on-problem);
+  --color-draft: var(--draft);
+  --color-posted: var(--posted);
+  --color-chart-1: var(--chart-1);
+  --color-on-chart-1: var(--on-chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+}
+
+@theme {
+  --font-sans: "Archivo", system-ui, sans-serif;
+
+  --text-*: initial;
+  --text-label: 0.8125rem; /* 13px: menu group names */
+  --text-label--line-height: 1.4;
+  --text-small: 0.875rem; /* 14px: secondary text, table headings */
+  --text-small--line-height: 1.45;
+  --text-body: 0.9375rem; /* 15px */
+  --text-body--line-height: 1.45;
+  --text-heading: 1rem; /* 16px: card titles */
+  --text-heading--line-height: 1.3;
+  --text-figure: 1.375rem; /* 22px: key figures */
+  --text-figure--line-height: 1.2;
+  --text-title: 1.5rem; /* 24px: page title */
+  --text-title--line-height: 1.15;
+
+  --radius-*: initial;
+  --radius-control: 6px; /* buttons, menu items, boxes inside a card */
+  --radius-card: 8px; /* cards and fields */
+  --radius-bar: 12px; /* thick chart bars */
+
+  --spacing-control: 44px; /* smallest height of a button or field */
+  --spacing-gap: 12px; /* between cards */
+  --spacing-card: 18px; /* inside a card */
+  --spacing-sidebar: 236px;
+
+  --shadow-*: initial; /* cards have a border, no shadow */
+}
