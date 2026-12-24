@@ -9,9 +9,11 @@ This is the repository's implementation map and change checklist.
 | `backend/cmd/erp/` | CLI startup, migrations, API server, operator commands |
 | `backend/internal/server/` | app assembly, plugin catalogue, integration tests |
 | `backend/internal/platform/` | accounts, sessions, MFA, tenants, members, roles, invitations, plugins |
+| `backend/internal/employee/` | core employee basics, own and team lists |
 | `backend/internal/org/` | companies and branches |
 | `backend/internal/ledger/` | journals and append-only general ledger |
 | `backend/internal/plugins/accounting/` | accounting plugin and reports |
+| `backend/internal/plugins/employees/` | Employee Management: private employee data, employment contracts |
 | `backend/internal/shared/api/` | HTTP routing, authorization, transactions, errors, events, idempotency |
 | `backend/internal/shared/crud/` | reusable list/get/create/update/delete stores |
 | `backend/internal/shared/secret/` | AES-GCM encrypted fields |

@@ -2,13 +2,17 @@ package server_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"erp/internal/db"
 	"erp/internal/shared/secret"
@@ -567,5 +571,181 @@ func TestSecretTextNeedsAStore(t *testing.T) {
 		if app.QueryRow(t.Context(), sql).Scan(&direct) == nil || app.QueryRow(t.Context(), sql).Scan(&pointer) == nil {
 			t.Fatalf("%s was read without a place", sql)
 		}
+	}
+}
+
+// Within one company an ID number belongs to one employee, however it is typed.
+func TestDuplicateIDNumbers(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(previous)
+
+	const number, notation, fullWidth = "3171-0101 01ab", " 3171.0101/01AB", "３１７１０１０１０１ａｂ"
+	tn, stranger := newTenant(t), newTenant(t)
+	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
+	tn.enable(other, "employees")
+	tn.enableMFA()
+	stranger.enableMFA()
+	private := func(tn tenant, company, branch, name string) string {
+		return "/v1/companies/" + company + "/employees/" + tn.staff(company, branch, name, nil) + "/private"
+	}
+	jkt := tn.branch(tn.company, "JKT")
+	ani, budi, citra := private(tn, tn.company, jkt, "Ani"), private(tn, tn.company, jkt, "Budi"), private(tn, tn.company, jkt, "Citra")
+	seen := &bytes.Buffer{} // every answer that should not show the number
+	refused := func(method, path, typed string) {
+		t.Helper()
+		body := tn.call(409, method, path, obj{"id_number": typed})
+		e := body["error"].(obj)
+		if fields, _ := e["fields"].(obj); e["code"] != "duplicate" || len(fields) != 1 || fields["id_number"] == nil {
+			t.Fatalf("wrong error: %v", e)
+		}
+		json.NewEncoder(seen).Encode(body)
+	}
+
+	if got := tn.call(201, "POST", ani, obj{"id_number": number, "bank_account": "SHARED"}); got["id_number"] != number {
+		t.Fatalf("the number must stay as typed: %v", got)
+	}
+	for _, typed := range []string{number, notation, fullWidth} {
+		refused("POST", budi, typed)
+	}
+	tn.call(201, "POST", budi, obj{"id_number": nil, "bank_account": "SHARED"})
+	tn.call(201, "POST", citra, obj{"bank_account": "SHARED"})
+	for _, typed := range []string{number, notation, fullWidth} {
+		refused("PATCH", budi, typed)
+	}
+	// Private data that is already there is another error.
+	if e := tn.call(409, "POST", ani, obj{"id_number": number})["error"].(obj); e["code"] != "duplicate" || e["fields"] != nil {
+		t.Fatalf("wrong error: %v", e)
+	}
+	for _, method := range []string{"POST", "PATCH"} {
+		tn.wantInvalid("id_number", method, budi, obj{"id_number": "- . /"})
+	}
+
+	// The check follows every change of the number, and only of the number.
+	tn.call(200, "PATCH", ani, obj{"bank_account": "NEW"})
+	refused("PATCH", budi, number)
+	tn.call(200, "PATCH", ani, obj{"id_number": notation})
+	tn.call(200, "PATCH", ani, obj{"id_number": "OTHER-1"})
+	refused("PATCH", budi, "other1")
+	tn.call(200, "PATCH", budi, obj{"id_number": number})
+	refused("PATCH", ani, number)
+	tn.call(200, "PATCH", budi, obj{"id_number": nil})
+	tn.call(200, "PATCH", ani, obj{"id_number": number})
+	tn.call(204, "DELETE", ani, nil)
+	tn.call(200, "PATCH", budi, obj{"id_number": number})
+
+	// The same person elsewhere, with a hash that does not show it is the same number.
+	abroad := private(tn, other, tn.branch(other, "SBY"), "Budi")
+	tn.call(201, "POST", abroad, obj{"id_number": number})
+	foreign := private(stranger, stranger.company, stranger.branch(stranger.company, "JKT"), "Budi")
+	stranger.call(201, "POST", foreign, obj{"id_number": number})
+	hashOf := func(tn tenant, company string) (hash []byte) {
+		t.Helper()
+		err := db.With(t.Context(), owner, db.Tenant, tn.id, func(tx pgx.Tx) error {
+			if err := db.EnterCompany(t.Context(), tx, company); err != nil {
+				return err
+			}
+			return tx.QueryRow(t.Context(), `SELECT id_number_hash FROM employee_private WHERE id_number_hash IS NOT NULL`).Scan(&hash)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	hash, second, third := hashOf(tn, tn.company), hashOf(tn, other), hashOf(stranger, stranger.company)
+	if len(hash) != 32 || bytes.Equal(hash, second) || bytes.Equal(hash, third) || bytes.Equal(second, third) {
+		t.Fatalf("want three different hashes, got %x %x %x", hash, second, third)
+	}
+
+	// The database keeps the number and its hash together, and does not show the hash in its errors.
+	for sql, code := range map[string]string{
+		`UPDATE employee_private SET id_number = NULL WHERE id_number IS NOT NULL`:      "23514",
+		`UPDATE employee_private SET id_number_hash = NULL WHERE id_number IS NOT NULL`: "23514",
+		`UPDATE employee_private SET id_number = 'x' WHERE id_number IS NULL`:           "23514",
+		`UPDATE employee_private SET id_number_hash = 'x' WHERE id_number IS NULL`:      "23514",
+		`UPDATE employee_private SET id_number = 'x', id_number_hash =
+			(SELECT id_number_hash FROM employee_private WHERE id_number IS NOT NULL) WHERE id_number IS NULL`: "23505",
+	} {
+		err := db.With(t.Context(), app, db.Tenant, tn.id, func(tx pgx.Tx) error {
+			if err := db.EnterCompany(t.Context(), tx, tn.company); err != nil {
+				return err
+			}
+			_, err := tx.Exec(t.Context(), sql)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != code || pgErr.Detail != "" {
+			t.Errorf("%s: want SQLSTATE %s without detail, got %#v", sql, code, err)
+		}
+	}
+
+	// Two at once: one wins, the other gets a clear answer.
+	for i := range 20 {
+		answers := make(chan *httptest.ResponseRecorder, 2)
+		for _, path := range []string{private(tn, tn.company, jkt, "A"), private(tn, tn.company, jkt, "B")} {
+			go func() { answers <- tn.send("POST", path, nil, obj{"id_number": fmt.Sprint("TWIN-", i)}) }()
+		}
+		a, b := <-answers, <-answers
+		if a.Code != 201 {
+			a, b = b, a
+		}
+		if a.Code != 201 || b.Code != 409 || !strings.Contains(b.Body.String(), `"duplicate"`) {
+			t.Fatalf("want 201 and 409 duplicate, got %d %s and %d %s", a.Code, a.Body, b.Code, b.Body)
+		}
+	}
+
+	// Neither hash nor number leaks; an answer with the record itself shows the number, never the hash.
+	json.NewEncoder(seen).Encode([]any{
+		tn.call(200, "GET", "/v1/audit-log?limit=200", nil), tn.call(200, "GET", "/v1/companies/"+tn.company+"/employees", nil)})
+	seen.Write(logged.Bytes())
+	record, _ := json.Marshal(tn.call(200, "GET", budi, nil))
+	for _, hidden := range []string{"id_number_hash", fmt.Sprintf("%x", hash), base64.StdEncoding.EncodeToString(hash)} {
+		if strings.Contains(seen.String()+string(record), hidden) {
+			t.Errorf("%s is visible", hidden)
+		}
+	}
+	for _, typed := range []string{number, notation, fullWidth, "3171010101AB"} {
+		if strings.Contains(seen.String(), typed) {
+			t.Errorf("%s is visible", typed)
+		}
+	}
+}
+
+// Who may only create private data cannot use refused requests to find out which numbers exist.
+func TestIDNumbersCannotBeProbed(t *testing.T) {
+	tn := newTenant(t)
+	tn.enableMFA()
+	other := tn.call(201, "POST", "/v1/companies", obj{"code": "OTHER", "name": "Other"})["id"].(string)
+	jkt := tn.branch(tn.company, "JKT")
+	private := func(employee string) string {
+		return "/v1/companies/" + tn.company + "/employees/" + employee + "/private"
+	}
+	ani, budi := tn.staff(tn.company, jkt, "Ani", nil), tn.staff(tn.company, jkt, "Budi", nil)
+	elsewhere := tn.staff(other, tn.branch(other, "SBY"), "Citra", nil)
+	tn.call(201, "POST", private(ani), obj{"id_number": "USED-1"})
+	tn.call(201, "POST", private(budi), obj{"id_number": "BUDI-1"})
+	clerk, _ := tn.user("clerk", tn.role("Clerk", "sensitive.employee_private.create"), tn.company)
+	clerk.enableMFA()
+
+	probe := func(employee, number string) string {
+		res := clerk.send("POST", private(employee), nil, obj{"id_number": number})
+		return fmt.Sprint(res.Code, " ", res.Body)
+	}
+	unknown := probe(tn.id, "FREE-1") // no employee has the tenant's id
+	if !strings.HasPrefix(unknown, "422 ") || !strings.Contains(unknown, `"invalid_reference"`) {
+		t.Fatalf("wrong answer: %s", unknown)
+	}
+	for _, got := range []string{probe(tn.id, "USED-1"), probe(elsewhere, "FREE-1"), probe(elsewhere, "USED-1")} {
+		if got != unknown {
+			t.Errorf("want %s, got %s", unknown, got)
+		}
+	}
+	taken := probe(budi, "FREE-1")
+	if !strings.HasPrefix(taken, "409 ") || !strings.Contains(taken, `"duplicate"`) || strings.Contains(taken, "fields") {
+		t.Fatalf("wrong answer: %s", taken)
+	}
+	if got := probe(budi, "USED-1"); got != taken {
+		t.Errorf("want %s, got %s", taken, got)
 	}
 }

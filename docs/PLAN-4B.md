@@ -45,5 +45,5 @@
 - [x] 2 CRUD
 - [x] 3 own/team access
 - [x] 4 contracts
-- [ ] 5 duplicate ID check
-- [ ] 6 API docs (each slice documents its own endpoints in `docs/API.md`; this is the final check)
+- [x] 5 duplicate ID check
+- [x] 6 API docs (each slice documents its own endpoints in `docs/API.md`; this is the final check)

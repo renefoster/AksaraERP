@@ -1,6 +1,6 @@
 # AksaraERP: architecture
 
-Status: 2026-12-18. API only, no UI. Build steps 1, 2, 2.5, 3 and 4A are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
+Status: 2026-12-24. API only, no UI. Build steps 1, 2, 2.5, 3, 4A and 4B are in `backend/` (see [API.md](API.md)); the rest is a proposal. Replaces the earlier "ERPNext as backend" proposal.
 
 ## Goal (Rene, 2026-12-18)
 
@@ -80,8 +80,9 @@ Modules work together through `api.Event` (`internal/shared/api/events.go`):
 - Payroll posts totals per account, not per person.
 - Routes with a `sensitive.` permission, or with `NeedsMFA` (a person's own private data), need a session with two-factor login (TOTP). Never return private data from any other route.
 - Private columns are `bytea` and use `secret.Text` (`internal/shared/secret`): AES-256-GCM with the key in `DATA_KEY`. They cannot be searched, filtered, sorted or unique, and the entity must be `sensitive.`. `crud.Store` binds each value to its table, column, tenant and record id: a value copied elsewhere in the database does not open and the request fails with 500. Outside a store `secret.Text` cannot be written or read. Renaming such a table or column needs a re-encryption.
-- Saved answers for an `Idempotency-Key` are encrypted too, and kept for seven days.
-- `DATA_KEY` is never stored in the database or its backups. Without it the encrypted data is lost, so keep a copy elsewhere. Replacing the key needs a re-encryption command that does not exist yet; each value already records its key version.
+- To refuse duplicates of a private value, store a keyed hash (`secret.Fingerprint`) in a second column with a unique constraint, and write it through `crud.Store.Derived`, so value and hash always change together. The hash input holds a purpose, the tenant and the company, so equal values cannot be matched between companies. Now only `employee_private.id_number_hash`. Whoever has both `DATA_KEY` and the database can test numbers against it; without the key they cannot. Never show or log it.
+- Saved answers for an `Idempotency-Key` are encrypted too, and kept for seven days. So a member who sends the same `PATCH` of private data again gets their own earlier answer back, even after `.read` was withdrawn.
+- `DATA_KEY` is never stored in the database or its backups. Without it the encrypted data is lost, so keep a copy elsewhere. Replacing the key needs a command that re-encrypts the values and recomputes the hashes, which does not exist yet; each value already records its key version.
 
 ## Public websites
 

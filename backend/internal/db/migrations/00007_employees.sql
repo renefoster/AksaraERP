@@ -28,14 +28,17 @@ CREATE POLICY all_companies ON employees FOR SELECT USING (
 
 -- No cascade from employees: deleting an employee must not destroy private data or contracts.
 CREATE TABLE employee_private (
-    id           uuid NOT NULL, -- the employee's id
-    tenant_id    uuid NOT NULL,
-    company_id   uuid NOT NULL,
-    id_number    bytea, -- encrypted
-    bank_account bytea, -- encrypted
-    created_at   timestamptz NOT NULL DEFAULT now(),
-    updated_at   timestamptz NOT NULL DEFAULT now(),
+    id             uuid NOT NULL, -- the employee's id
+    tenant_id      uuid NOT NULL,
+    company_id     uuid NOT NULL,
+    id_number      bytea, -- encrypted
+    id_number_hash bytea, -- keyed hash, only to refuse duplicates
+    bank_account   bytea, -- encrypted
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, company_id, id),
+    CONSTRAINT employee_private_id_number_hash_key UNIQUE (tenant_id, company_id, id_number_hash),
+    CHECK ((id_number IS NULL) = (id_number_hash IS NULL)),
     FOREIGN KEY (tenant_id, company_id, id) REFERENCES employees (tenant_id, company_id, id)
 );
 SELECT isolate_company('employee_private');
@@ -55,7 +58,7 @@ CREATE TABLE employment_contracts (
     end_date    date,
     extends_id  uuid,
     ended_on    date, -- the last day, when it ended early
-    end_reason  text CHECK (btrim(end_reason) <> ''),
+    end_reason  text CHECK (end_reason IN ('resigned', 'mutual_agreement', 'dismissed', 'deceased', 'other')),
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
     CHECK ((kind = 'fixed_term') = (end_date IS NOT NULL)),

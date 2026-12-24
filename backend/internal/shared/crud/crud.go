@@ -38,6 +38,8 @@ type Store[T any, In any, P Input[In]] struct {
 	OnCreate      func(c *api.Ctx, in In) error       // rules for what clients create
 	OnUpdate      func(c *api.Ctx, old, new In) error // rules that compare old and new
 	OnDelete      func(old T) error                   // rules that protect a record
+	// Derived returns columns computed from the validated input, written with every create and update.
+	Derived func(c *api.Ctx, in In) (map[string]any, error)
 }
 
 // List is a page of records.
@@ -154,6 +156,9 @@ func (s *Store[T, In, P]) Create(c *api.Ctx, in In, extra map[string]any) (*T, e
 	for col, v := range extra {
 		cols, args = append(cols, col), append(args, v)
 	}
+	if cols, args, err = s.derive(c, in, cols, args); err != nil {
+		return nil, err
+	}
 	marks := make([]string, len(cols))
 	for i := range cols {
 		marks[i] = fmt.Sprintf("$%d", i+1)
@@ -207,6 +212,9 @@ func (s *Store[T, In, P]) UpdateFromBody(c *api.Ctx, id string) (*T, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cols, args, err = s.derive(c, *in, cols, args); err != nil {
+		return nil, err
+	}
 	for i, col := range cols {
 		cols[i] = fmt.Sprintf("%s = $%d", col, i+1)
 	}
@@ -219,6 +227,18 @@ func (s *Store[T, In, P]) UpdateFromBody(c *api.Ctx, id string) (*T, error) {
 		return nil, err
 	}
 	return after, c.Audit("update", s.Entity, id, before, after)
+}
+
+// derive adds the Derived columns to the columns to write.
+func (s *Store[T, In, P]) derive(c *api.Ctx, in In, cols []string, args []any) ([]string, []any, error) {
+	if s.Derived == nil {
+		return cols, args, nil
+	}
+	derived, err := s.Derived(c, in)
+	for col, v := range derived {
+		cols, args = append(cols, col), append(args, v)
+	}
+	return cols, args, err
 }
 
 // Delete removes a record that nothing refers to. Used records are switched off with active = false.

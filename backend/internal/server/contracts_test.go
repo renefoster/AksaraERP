@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -90,16 +91,16 @@ func TestContractCRUD(t *testing.T) {
 		value any
 	}{
 		{"employee_id", "x"}, {"kind", "casual"}, {"start_date", "2027-02-30"}, {"start_date", ""}, {"end_date", nil},
-		{"end_date", "2029-12-31"}, {"end_date", "soon"}, {"extends_id", "x"}, {"end_reason", "left"},
+		{"end_date", "2029-12-31"}, {"end_date", "soon"}, {"extends_id", "x"}, {"end_reason", "resigned"},
 	} {
 		tn.wantInvalid(c.field, "POST", path, with(fixedTerm(ani, "2030-01-01", "2030-12-31"), c.field, c.value))
 	}
 	tn.wantInvalid("end_date", "POST", path, with(fixedTerm(ani, "2030-01-01", "2030-12-31"), "kind", "permanent"))
 	tn.wantInvalid("end_reason", "POST", path, with(fixedTerm(ani, "2030-01-01", "2030-12-31"), "ended_on", "2030-05-01"))
-	for _, c := range [][2]string{{"2029-12-31", "left"}, {"2031-01-01", "left"}} {
+	for _, c := range [][2]string{{"2029-12-31", "resigned"}, {"2031-01-01", "resigned"}} {
 		tn.wantInvalid("ended_on", "POST", path, with(with(fixedTerm(ani, "2030-01-01", "2030-12-31"), "ended_on", c[0]), "end_reason", c[1]))
 	}
-	for _, reason := range []string{" ", strings.Repeat("x", 201)} {
+	for _, reason := range []string{"", " resigned ", "moved to Bali"} {
 		tn.wantInvalid("end_reason", "PATCH", item, obj{"ended_on": "2027-05-01", "end_reason": reason})
 	}
 
@@ -152,7 +153,7 @@ func TestContractExtensions(t *testing.T) {
 	tn.wantError(409, "duplicate", "POST", path, extend(first, "2028-01-01", "2028-06-30")) // only once
 
 	// With an extension a contract stays as it is; the extension itself can still be corrected.
-	for _, in := range []obj{{"end_date": "2027-11-30"}, {"ended_on": "2027-06-30", "end_reason": "left"}} {
+	for _, in := range []obj{{"end_date": "2027-11-30"}, {"ended_on": "2027-06-30", "end_reason": "resigned"}} {
 		tn.wantError(409, "in_use", "PATCH", path+"/"+first, in)
 	}
 	tn.wantError(409, "in_use", "DELETE", path+"/"+first, nil)
@@ -162,7 +163,7 @@ func TestContractExtensions(t *testing.T) {
 	tn.call(204, "DELETE", path+"/"+second, nil)
 
 	// Not after an early end, not even one on the last day, and never of a permanent contract.
-	tn.call(200, "PATCH", path+"/"+first, obj{"ended_on": "2027-12-31", "end_reason": "left"})
+	tn.call(200, "PATCH", path+"/"+first, obj{"ended_on": "2027-12-31", "end_reason": "resigned"})
 	tn.wantInvalid("extends_id", "POST", path, extend(first, "2028-01-01", "2028-12-31"))
 	tn.call(200, "PATCH", path+"/"+first, obj{"ended_on": nil, "end_reason": nil})
 	tn.contract(extend(first, "2028-01-01", "2028-12-31"))
@@ -182,15 +183,18 @@ func TestContractsDoNotOverlap(t *testing.T) {
 	tn.wantError(409, "overlap", "POST", path, obj{"employee_id": ani, "kind": "permanent", "start_date": "2026-01-01"})
 
 	// After an early end the next one can start the day after.
-	ended := tn.call(200, "PATCH", path+"/"+first, obj{"ended_on": "2027-06-30", "end_reason": " resigned "})
+	ended := tn.call(200, "PATCH", path+"/"+first, obj{"ended_on": "2027-06-30", "end_reason": "resigned"})
 	if ended["ended_on"] != "2027-06-30" || ended["end_reason"] != "resigned" || ended["end_date"] != "2027-12-31" {
 		t.Fatalf("wrong early end: %v", ended)
+	}
+	for _, reason := range []string{"mutual_agreement", "dismissed", "deceased", "other"} {
+		tn.call(200, "PATCH", path+"/"+first, obj{"end_reason": reason})
 	}
 	tn.wantError(409, "overlap", "POST", path, obj{"employee_id": ani, "kind": "permanent", "start_date": "2027-06-30"})
 	permanent := tn.contract(obj{"employee_id": ani, "kind": "permanent", "start_date": "2027-07-01"})
 	tn.wantError(409, "overlap", "PATCH", path+"/"+first, obj{"ended_on": nil, "end_reason": nil})
 	tn.wantError(409, "overlap", "POST", path, fixedTerm(ani, "2035-01-01", "2035-12-31"))
-	tn.call(200, "PATCH", path+"/"+permanent, obj{"ended_on": "2034-12-31", "end_reason": "retired"})
+	tn.call(200, "PATCH", path+"/"+permanent, obj{"ended_on": "2034-12-31", "end_reason": "other"})
 	tn.contract(fixedTerm(ani, "2035-01-01", "2035-12-31"))
 
 	for i := range 20 { // two at once: one wins, the other gets a clear answer
@@ -222,15 +226,15 @@ func TestDatabaseChecksContracts(t *testing.T) {
 		{"fixed term without end", "23514", ani, `'fixed_term', '2030-01-01', NULL, NULL, NULL, NULL`},
 		{"permanent with end", "23514", ani, `'permanent', '2030-01-01', '2030-12-31', NULL, NULL, NULL`},
 		{"end before start", "23514", ani, `'fixed_term', '2030-01-01', '2029-12-31', NULL, NULL, NULL`},
-		{"ended before start", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, '2029-12-31', 'x'`},
-		{"ended after the end", "23514", ani, `'fixed_term', '2030-01-01', '2030-12-31', NULL, '2031-01-01', 'x'`},
+		{"ended before start", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, '2029-12-31', 'resigned'`},
+		{"ended after the end", "23514", ani, `'fixed_term', '2030-01-01', '2030-12-31', NULL, '2031-01-01', 'resigned'`},
 		{"ended without reason", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, '2030-12-31', NULL`},
-		{"reason without ended", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, NULL, 'x'`},
-		{"empty reason", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, '2030-12-31', ' '`},
+		{"reason without ended", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, NULL, 'resigned'`},
+		{"unknown reason", "23514", ani, `'permanent', '2030-01-01', NULL, NULL, '2030-12-31', 'moved to Bali'`},
 		{"permanent extension", "23514", ani, `'permanent', '2030-01-01', NULL, $4, NULL, NULL`},
 		{"extension of someone else's", "23503", budi, `'fixed_term', '2028-01-01', '2028-12-31', $4, NULL, NULL`},
 		{"overlap", "23P01", ani, `'fixed_term', '2027-12-31', '2028-12-31', NULL, NULL, NULL`},
-		{"valid extension", "", ani, `'fixed_term', '2028-01-01', '2028-12-31', $4, '2028-01-31', 'x'`},
+		{"valid extension", "", ani, `'fixed_term', '2028-01-01', '2028-12-31', $4, '2028-01-31', 'resigned'`},
 		{"second extension", "23505", ani, `'fixed_term', '2031-01-01', '2031-12-31', $4, NULL, NULL`},
 	} {
 		err := db.With(t.Context(), app, db.Tenant, tn.id, func(tx pgx.Tx) error {
@@ -322,7 +326,32 @@ func TestContractWarnings(t *testing.T) {
 		}
 		// An early end does not change what was agreed.
 		k := chain[len(chain)-1]
-		wantWarnings(t, tn.call(200, "PATCH", path+"/"+last.(string), obj{"ended_on": k.start, "end_reason": "left"}), k.want...)
+		wantWarnings(t, tn.call(200, "PATCH", path+"/"+last.(string), obj{"ended_on": k.start, "end_reason": "resigned"}), k.want...)
+	}
+}
+
+// Counting a chain stops early; that must not change a warning far past the limit.
+func TestWarningsOfALongChain(t *testing.T) {
+	tn := newTenant(t)
+	who := tn.staff(tn.company, tn.branch(tn.company, "JKT"), "Ani", nil)
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	var last any
+	const terms = 30
+	for i := range terms {
+		from, to := start.AddDate(0, i, 0), start.AddDate(0, i+1, -1)
+		last = tn.contract(with(fixedTerm(who, from.Format(time.DateOnly), to.Format(time.DateOnly)), "extends_id", last))
+	}
+	list := tn.call(200, "GET", tn.contracts()+"?limit=200&employee_id="+who, nil)["data"].([]any)
+	if len(list) != terms {
+		t.Fatalf("want %d contracts, got %d", terms, len(list))
+	}
+	for i, k := range list {
+		var want []string
+		if i > 2 {
+			want = []string{"too_many_extensions"}
+		}
+		wantWarnings(t, k.(obj), want...)
+		wantWarnings(t, tn.call(200, "GET", tn.contracts()+"/"+k.(obj)["id"].(string), nil), want...)
 	}
 }
 
@@ -335,7 +364,7 @@ func TestContractsNearTheirEnd(t *testing.T) {
 	open := tn.contract(fixedTerm(ani, "2027-01-01", "2027-06-29"))
 	tn.contract(fixedTerm(staff("Later"), "2027-01-02", "2027-06-30"))
 	tn.contract(obj{"employee_id": staff("Permanent"), "kind": "permanent", "start_date": "2027-01-01"})
-	tn.contract(with(with(fixedTerm(staff("Ended"), "2027-01-01", "2027-06-01"), "ended_on", "2027-02-01"), "end_reason", "left"))
+	tn.contract(with(with(fixedTerm(staff("Ended"), "2027-01-01", "2027-06-01"), "ended_on", "2027-02-01"), "end_reason", "resigned"))
 	budi := staff("Budi")
 	extended := tn.contract(fixedTerm(budi, "2027-01-03", "2027-03-31"))
 	extension := tn.contract(with(fixedTerm(budi, "2027-04-01", "2027-05-31"), "extends_id", extended))

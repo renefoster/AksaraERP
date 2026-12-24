@@ -89,7 +89,7 @@ These two need only membership of the tenant and cover all its companies, inacti
 
 Private data needs the plugin `employees` (Employee Management), which new tenants have switched on in their first company, and two-factor login. Each employee has at most one record, and its `id` is the employee's id.
 
-- `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. `PATCH` also needs `.read`, because it answers with the whole record. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`.
+- `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. `PATCH` also needs `.read`, because it answers with the whole record. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`. Two employees of one company cannot have the same `id_number`: 409 `duplicate` with `fields.id_number`, which does not say who has it. Case, spaces and punctuation do not count in this comparison, so a number needs at least one letter or digit; it is stored as typed. `bank_account` may be shared.
 - `GET /my/employees/{id}/private`: the caller's own private data, read only, no permission needed. 404 for anyone else's record, also for the direct manager.
 
 Employment contracts also need the plugin `employees`. One record is one term; an extension is a new record. Never put pay or private data in them.
@@ -97,7 +97,7 @@ Employment contracts also need the plugin `employees`. One record is one term; a
 - `/companies/{company}/employment-contracts` and `/employment-contracts/{id}`: the five standard operations with `employment_contract.*`. Fields:
   - `employee_id`, `kind` (`permanent` or `fixed_term`) and `extends_id` (the contract this one extends, or null) are fixed after creation.
   - `start_date`, `end_date`: `YYYY-MM-DD`. A fixed-term contract needs an end date, a permanent one has none. The end date is the last day.
-  - `ended_on`, `end_reason` (1 to 200 characters): the last day and the reason of an early end, within the term. Set both with `PATCH` to end a contract early; set both to null to undo it.
+  - `ended_on`, `end_reason` (`resigned`, `mutual_agreement`, `dismissed`, `deceased` or `other`): the last day and the reason of an early end, within the term. Set both with `PATCH` to end a contract early; set both to null to undo it.
   - `warnings`: read only, see below.
 - Filters: `employee_id`, `kind`, and `ending_before=YYYY-MM-DD`: fixed-term contracts whose end date is before that day, also those already past, that did not end early and have no extension. The law asks for written notice of an extension at least 7 days before the end.
 - An extension is fixed-term, for the same employee, and starts the day after the contract it extends ends. That contract must be fixed-term, without `ended_on`, and can be extended once (409 `duplicate`).

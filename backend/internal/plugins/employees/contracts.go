@@ -3,6 +3,7 @@ package employees
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,10 @@ type ContractInput struct {
 
 const fixedTerm = "fixed_term"
 
+// endReasons is a fixed list, because free text would put private details in the audit log.
+// The table has the same list.
+var endReasons = []string{"resigned", "mutual_agreement", "dismissed", "deceased", "other"}
+
 func (in *ContractInput) Validate() error {
 	f := api.Fields{}
 	var ok bool
@@ -57,10 +62,7 @@ func (in *ContractInput) Validate() error {
 		f.Check(ok && *in.EndedOn >= in.StartDate && (in.EndDate == nil || *in.EndedOn <= *in.EndDate),
 			"ended_on", "must be a date within the contract")
 	}
-	if in.EndReason != nil {
-		*in.EndReason = strings.TrimSpace(*in.EndReason)
-		f.Check(*in.EndReason != "" && len(*in.EndReason) <= 200, "end_reason", "must be 1 to 200 characters or null")
-	}
+	f.Check(in.EndReason == nil || slices.Contains(endReasons, *in.EndReason), "end_reason", "must be "+strings.Join(endReasons, ", ")+" or null")
 	f.Check((in.EndedOn == nil) == (in.EndReason == nil), "end_reason", "ended_on and end_reason go together")
 	return f.Err()
 }
@@ -176,17 +178,21 @@ type warned struct {
 }
 
 func warn(c *api.Ctx, list ...Contract) ([]warned, error) {
+	most := 0 // one extension more than this is too many under every law, so counting stops there
+	for _, l := range limits {
+		most = max(most, l.extensions)
+	}
 	ids := make([]string, len(list))
 	for i, k := range list {
 		ids[i] = k.ID
 	}
 	rows, err := c.Tx.Query(c, `
 		WITH RECURSIVE chain AS (
-			SELECT id, extends_id FROM employment_contracts WHERE id = ANY ($1::uuid[]) AND extends_id IS NOT NULL
+			SELECT id, extends_id, 1 AS n FROM employment_contracts WHERE id = ANY ($1::uuid[]) AND extends_id IS NOT NULL
 			UNION ALL
-			SELECT chain.id, k.extends_id FROM chain JOIN employment_contracts k ON k.id = chain.extends_id
-			WHERE k.extends_id IS NOT NULL)
-		SELECT id::text, count(*) FROM chain GROUP BY id`, ids)
+			SELECT chain.id, k.extends_id, n + 1 FROM chain JOIN employment_contracts k ON k.id = chain.extends_id
+			WHERE k.extends_id IS NOT NULL AND n <= $2)
+		SELECT id::text, max(n) FROM chain GROUP BY id`, ids, most)
 	if err != nil {
 		return nil, err
 	}
