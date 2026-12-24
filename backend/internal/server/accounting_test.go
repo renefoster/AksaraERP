@@ -430,7 +430,7 @@ func TestDraftsAndLineDetails(t *testing.T) {
 
 // Plugins use the core, never the other way around. Only the server knows both.
 func TestCoreNeverImportsAPlugin(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "erp/internal/platform", "erp/internal/org", "erp/internal/ledger",
+	out, err := exec.Command("go", "list", "-deps", "erp/internal/platform", "erp/internal/org", "erp/internal/employee", "erp/internal/ledger",
 		"erp/internal/db", "erp/internal/shared/...").CombinedOutput()
 	if err != nil {
 		t.Fatal(err, string(out))

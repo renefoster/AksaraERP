@@ -7,23 +7,26 @@ CREATE TABLE employees (
     branch_id  uuid NOT NULL,
     name       text NOT NULL CHECK (btrim(name) <> ''),
     position   text NOT NULL CHECK (btrim(position) <> ''),
-    status     text NOT NULL DEFAULT 'active' CHECK (btrim(status) <> ''),
+    status     text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
     created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, company_id, id),
     FOREIGN KEY (tenant_id, company_id) REFERENCES companies (tenant_id, id),
     FOREIGN KEY (tenant_id, company_id, branch_id) REFERENCES branches (tenant_id, company_id, id)
 );
 SELECT isolate_company('employees');
 
+-- No cascade from employees: deleting an employee must not destroy private data or contracts.
 CREATE TABLE employee_private (
-    tenant_id     uuid NOT NULL,
-    company_id    uuid NOT NULL,
-    employee_id   uuid NOT NULL,
-    id_number     bytea, -- encrypted
-    bank_account  bytea, -- encrypted
-    PRIMARY KEY (tenant_id, company_id, employee_id),
-    FOREIGN KEY (tenant_id, company_id, employee_id)
-        REFERENCES employees (tenant_id, company_id, id) ON DELETE CASCADE
+    id           uuid NOT NULL, -- the employee's id
+    tenant_id    uuid NOT NULL,
+    company_id   uuid NOT NULL,
+    id_number    bytea, -- encrypted
+    bank_account bytea, -- encrypted
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, company_id, id),
+    FOREIGN KEY (tenant_id, company_id, id) REFERENCES employees (tenant_id, company_id, id)
 );
 SELECT isolate_company('employee_private');
 
@@ -36,9 +39,9 @@ CREATE TABLE employment_contracts (
     end_date      date,
     contract_type text NOT NULL CHECK (btrim(contract_type) <> ''),
     created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now(),
     CHECK (end_date IS NULL OR end_date >= start_date),
-    FOREIGN KEY (tenant_id, company_id, employee_id)
-        REFERENCES employees (tenant_id, company_id, id) ON DELETE CASCADE
+    FOREIGN KEY (tenant_id, company_id, employee_id) REFERENCES employees (tenant_id, company_id, id)
 );
 CREATE INDEX ON employment_contracts (tenant_id, company_id, employee_id);
 SELECT isolate_company('employment_contracts');

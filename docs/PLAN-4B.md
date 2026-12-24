@@ -41,8 +41,8 @@
 ## Progress
 
 - [x] 1 migration
-- [ ] 2 CRUD
+- [x] 2 CRUD
 - [ ] 3 own/team access
 - [ ] 4 contracts
 - [ ] 5 duplicate ID check
-- [ ] 6 API docs
+- [ ] 6 API docs (each slice documents its own endpoints in `docs/API.md`; this is the final check)

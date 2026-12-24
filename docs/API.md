@@ -77,6 +77,14 @@ Filters: `q`, `active`.
 - `DELETE /companies/{company}`: `company.delete`
 - `/companies/{company}/branches` and `/branches/{id}`: the same five operations with `branch.read`, `branch.create`, `branch.update`, `branch.delete`
 
+## Employees
+
+- `/companies/{company}/employees` and `/employees/{id}`: the five standard operations with `employee.*`. Fields `name`, `position`, `branch_id` (a branch of this company), `status` (`active` by default, or `inactive`). Filters: `q` (name and position), `status`, `branch_id`. Never contains private data. An employee with private data or contracts cannot be deleted (409 `in_use`); set `status` to `inactive`.
+
+Private data needs the plugin `employees` (Employee Management), which new tenants have switched on in their first company, and two-factor login. Each employee has at most one record, and its `id` is the employee's id.
+
+- `GET`, `POST`, `PATCH`, `DELETE /companies/{company}/employees/{id}/private`: `sensitive.employee_private.read`, `.create`, `.update`, `.delete`. Fields `id_number`, `bank_account`: 1 to 100 characters, or null. 404 when there is no record yet; a second `POST` gives 409 `duplicate`, and one for an unknown employee 422 `invalid_reference`.
+
 ## Plugins
 
 - `GET /companies/{company}/plugins`: `plugin.read`
