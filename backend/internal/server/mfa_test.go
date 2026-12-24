@@ -77,7 +77,9 @@ func TestTwoFactorLogin(t *testing.T) {
 	unlock()
 	other := login(t, tn.ownerEmail, tn.id) // not confirmed yet, so no code is needed
 
-	secret := tn.enableMFA() // starting again replaces the first secret
+	secret := tn.call(200, "POST", "/v1/me/mfa", obj{"password": password})["secret"].(string) // replaces the first secret
+	code := authenticator(secret)
+	tn.call(204, "POST", "/v1/me/mfa/confirm", obj{"code": code})
 	other.wantError(401, "unauthorized", "GET", "/v1/me", nil)
 	if tn.call(200, "GET", "/v1/me", nil)["mfa"] != true {
 		t.Fatal("two-factor login is not on")
@@ -86,9 +88,9 @@ func TestTwoFactorLogin(t *testing.T) {
 
 	anyone.wantError(401, "unauthorized", "POST", path, creds("wrong", "")) // does not tell that a code is needed
 	anyone.wantError(401, "mfa_required", "POST", path, creds(password, ""))
-	anyone.wantError(401, "unauthorized", "POST", path, creds(password, authenticator(secret))) // used to confirm
+	anyone.wantError(401, "unauthorized", "POST", path, creds(password, code)) // used to confirm
 	nextCode()
-	code := authenticator(secret)
+	code = authenticator(secret)
 	anyone.call(200, "POST", path, creds(password, code))
 	anyone.wantError(401, "unauthorized", "POST", path, creds(password, code)) // works once
 
