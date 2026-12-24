@@ -27,6 +27,7 @@ ERPNext v16 has 535 DocTypes (191 in Accounts, 77 in Stock). We take the concept
 - Ledgers and transactions also have `company_id`. Foreign keys include `tenant_id`, so a row can never point at another tenant's data.
 - An account is one person and can be a member of several tenants. Roles belong to the membership and cover the whole tenant or one company.
 - A request has one database context at a time: an account or a tenant, never both, so access in two tenants never mixes.
+- API connections, also the worker's, wait at most 5 s for a lock, run a statement for at most 30 s and may idle in a transaction for 60 s (`db.NewAPIPool`; a value in `DATABASE_URL` wins). A request gets 45 s in total. Migrations and operator commands have no limits.
 - Items, customers and suppliers are shared between a tenant's companies; accounts, warehouses and ledgers belong to one company.
 
 ## Core, basic modules and optional modules (Rene, 2026-12-18)

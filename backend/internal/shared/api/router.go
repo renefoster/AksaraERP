@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,7 +102,14 @@ func NewRouter(pool *pgxpool.Pool, id Identity, siteLimit *Limiter) *Router {
 // works only in companies that have the plugin switched on.
 func (r *Router) ForPlugin(key string) *Router { return &Router{r.registry, key} }
 
-func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.ServeHTTP(w, req) }
+// requestTimeout includes the wait for a connection. It must stay below the server's WriteTimeout.
+const requestTimeout = 45 * time.Second
+
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), requestTimeout)
+	defer cancel()
+	r.mux.ServeHTTP(w, req.WithContext(ctx))
+}
 
 func (r *Router) Routes() []Route { return r.routes }
 
@@ -229,6 +237,11 @@ func (c *Ctx) AfterCommit(fn func(context.Context)) { c.after = append(c.after, 
 // shortcut: work is lost if the process stops meanwhile, use Event.Later when that matters.
 func Background(fn func(context.Context)) {
 	go func() {
+		defer func() {
+			if p := recover(); p != nil { // one bad job must not stop the server
+				slog.Error("background job panicked", "panic", p, "stack", string(debug.Stack()))
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		fn(ctx)
@@ -425,9 +438,18 @@ type File struct {
 func respond(w http.ResponseWriter, req *http.Request, status int, out any, err error) {
 	if err != nil {
 		e := toError(err)
+		if e == nil || e.Code == codeBusy {
+			level := slog.LevelError
+			if errors.Is(err, context.Canceled) { // the client left
+				level = slog.LevelInfo
+			}
+			slog.Log(req.Context(), level, "request failed", "method", req.Method, "path", req.URL.Path, "error", err)
+		}
 		if e == nil {
-			slog.Error("request failed", "method", req.Method, "path", req.URL.Path, "error", err)
 			e = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "something went wrong"}
+		}
+		if e.Code == codeBusy {
+			w.Header().Set("Retry-After", "5")
 		}
 		status, out = e.Status, map[string]any{"error": e}
 	}

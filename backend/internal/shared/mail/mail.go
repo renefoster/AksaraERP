@@ -3,6 +3,7 @@ package mail
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -44,9 +45,64 @@ func FromEnv() (Sender, error) {
 	if user := os.Getenv("SMTP_USER"); user != "" {
 		auth = smtp.PlainAuth("", user, os.Getenv("SMTP_PASSWORD"), host) // refuses to run without TLS
 	}
-	return func(_ context.Context, m Message) error {
-		return smtp.SendMail(addr, auth, from.Address, []string{m.To}, format(from.String(), m))
+	return func(ctx context.Context, m Message) error {
+		err := send(ctx, addr, host, auth, from.Address, m.To, format(from.String(), m))
+		if err != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w: %w", ctx.Err(), err) // err alone only says that the connection was closed
+		}
+		return err
 	}, nil
+}
+
+// send is smtp.SendMail, which has no timeout, but stops when ctx ends.
+func send(ctx context.Context, addr, host string, auth smtp.Auth, from, to string, msg []byte) error {
+	if strings.ContainsAny(from+to, "\r\n") {
+		return errors.New("mail address must not contain CR or LF")
+	}
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("the SMTP server does not support AUTH")
+		}
+		if err := c.Auth(auth); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 func format(from string, m Message) []byte {

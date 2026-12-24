@@ -25,8 +25,8 @@ go run ./cmd/erp serve          # http://127.0.0.1:8080/healthz
 
 GitHub Actions runs on every pull request and branch push. It uses the Go
 version pinned in `backend/go.mod`, caches modules, and runs `go build ./...`,
-`go vet ./...`, and `go test ./...` against PostgreSQL 16 initialized with
-`backend/dev/init.sql`. The `backend` check is required on `main`.
+`go vet ./...`, and `go test -race ./...` against PostgreSQL 16 initialized with
+`backend/dev/init.sql`, then `govulncheck`. The `backend` check is required on `main`.
 
 ## Maintaining with AI
 

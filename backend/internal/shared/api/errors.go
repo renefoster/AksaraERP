@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -56,6 +57,8 @@ func IsDBCode(err error, code string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == code
 }
 
+const codeBusy = "busy"
+
 // toError maps any error to what the client sees; nil means an internal error.
 func toError(err error) *Error {
 	var e *Error
@@ -73,6 +76,9 @@ func toError(err error) *Error {
 		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: pgErr.Message}
 	case IsDBCode(err, "23514"), IsDBCode(err, "22P02"), IsDBCode(err, "22021"), IsDBCode(err, "22P05"):
 		e = &Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Message: "a value is not allowed"}
+	case IsDBCode(err, "55P03"), IsDBCode(err, "57014"), IsDBCode(err, "40P01"), IsDBCode(err, "25P03"), // lock, statement, deadlock, idle
+		errors.Is(err, context.DeadlineExceeded):
+		e = &Error{Status: http.StatusServiceUnavailable, Code: codeBusy, Message: "the server is busy; try again in a moment"}
 	}
 	return e
 }
